@@ -82,6 +82,15 @@ describe("RescheduleDialog length", () => {
     expect(updateDocMock.mock.calls[0][1].durationMinutes).toBe(30);
   });
 
+  it("a one-meeting length change does not touch the series agenda's length", async () => {
+    renderDialog();
+    fireEvent.click(screen.getByText("30 min", { selector: "button" }));
+    fireEvent.click(screen.getByText("Reschedule", { selector: "button" }));
+    await waitFor(() => expect(updateDocMock).toHaveBeenCalled());
+    expect(rescheduleMeetingMock.mock.calls[0][0]).toMatchObject({ mode: "instance", durationMinutes: 30 });
+    expect(updateDocMock.mock.calls[0][1]).not.toHaveProperty("durationMinutes");
+  });
+
   it("keeps an off-list length selectable", () => {
     renderDialog({ meeting: { ...MEETING, end_date: new Date(2026, 11, 7, 10, 50).toISOString() } });
     expect(screen.getByText("50 min", { selector: "button" })).toHaveAttribute("aria-checked", "true");

@@ -80,7 +80,9 @@ export default function RescheduleDialog({ meeting, agenda, onClose, onSuccess }
         try {
           await updateDoc(doc(db, "agendas", agenda.id), {
             meetingDatetime: new Date(`${vars.new_date_iso}`),
-            durationMinutes: vars.durationMinutes,
+            // The agenda is shared by the whole series: a one-meeting length
+            // change must not become every meeting's length.
+            ...(vars.mode !== "instance" ? { durationMinutes: vars.durationMinutes } : {}),
             rescheduledFrom: agenda.meetingDatetime || null,
             ...(vars.mode === "pattern" && vars.title ? { title: vars.title } : {}),
             updatedAt: serverTimestamp(),
