@@ -614,7 +614,8 @@
       "commit_start": "240d7f8",
       "summary": "Reschedule dialog sets the meeting length (all modes) and uses an expanding calendar + time grid instead of the MUI picker popovers. GV - Weekly to 30 min from 2026-12-07.",
       "folder": "dev/sessions/v0_4_29_Andrew_RESCHEDULE_LENGTH/",
-      "status": "active"
+      "date_closed": "2026-12-07",
+      "status": "complete"
     }
   ]
 }

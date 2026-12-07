@@ -19,8 +19,16 @@ Andy's request: change a meeting's length while rescheduling (first use: GV - We
 - Unit: 5/5 pass. `npm run build` passes.
 - Local app (headless agent-browser, Andy approved): opened Reschedule on GV Dec 7 from the Calendar; checked This meeting, expanded calendar, Entire series + 30 min + time grid. Nothing submitted.
 - Not checked locally: the dialog opened from the Agenda page (same component).
+- Pre-push review: no Critical/Important. Fixed: a "This meeting" length change no longer writes `durationMinutes` to the series-shared agenda (`95ffac6`, test added, 6/6).
+- Prod (Vercel deploy of `95ffac6`, Claude in Chrome, Andy approved the submit): GV - Weekly → Entire series, 10:00, 30 min. Dialog closed with no error (Google + Outlook both succeeded). Popovers show Dec 7 and Dec 21 at 10:00–10:30 AM.
+
+## GV live change (2026-12-07)
+
+- Series `ea74a0v5at8tqo46ka8mtth368` changed to 10:00–10:30 AM PT, every meeting (past ones included). Google emailed the updated invite to all attendees. The one-off Dec 2 1:30 PM meeting was not re-checked.
 
 ## Deferred
 
 - Carried from v0.4.28: Past Meetings misses older recordings; GV back to biweekly (~3-4 weeks after 2026-11-23); v0.4.27 open items (Graph `originalStart` on occurrences, Google `events.get` on a deleted series, `dev/bmd-cleanup.mjs` still passes `originalDate`).
+- Agenda page can preselect 1 hr when the next occurrence has no end and the agenda has no `durationMinutes` (`AgendaDetail.jsx` rescheduleMeeting; pre-existing). Trigger: Andy's go-ahead.
+- Time grid: an off-grid start (e.g. 10:50) has no selectable button once changed. Cosmetic.
 - `ScheduleCreateDialog` and `NewMeetingDialog` still use the MUI DatePicker/TimePicker. Trigger: Andy's go-ahead.
