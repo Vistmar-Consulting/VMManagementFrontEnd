@@ -13,28 +13,24 @@ import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
+  Box,
   Button,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControl,
-  FormControlLabel,
-  FormLabel,
-  Radio,
-  RadioGroup,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
-import { DatePicker } from "@mui/x-date-pickers/DatePicker";
-import { TimePicker } from "@mui/x-date-pickers/TimePicker";
-import { format } from "date-fns";
+import { addMinutes, format } from "date-fns";
 import { doc, serverTimestamp, updateDoc } from "firebase/firestore";
 
 import { rescheduleMeeting } from "../lib/meetingsApi.js";
 import { db } from "../firebase.js";
 import { useAuth } from "../contexts/AuthContext.jsx";
+import { DurationChips, ExpandingDateField, ExpandingTimeField, SegmentedChoice, durationLabel } from "./ScheduleFields.jsx";
+import t from "../theme/tokens.js";
 
 function pad2(n) { return String(n).padStart(2, "0"); }
 
@@ -61,6 +57,7 @@ export default function RescheduleDialog({ meeting, agenda, onClose, onSuccess }
   const [mode, setMode] = useState("instance");
   const [newDate, setNewDate] = useState(originalStart);
   const [newTime, setNewTime] = useState(originalStart);
+  const [durationMinutes, setDurationMinutes] = useState(originalDurationMinutes);
   const [error, setError] = useState(null);
   // "Entire series" keeps the series' weekday and changes only the time; the
   // server ignores the date for a recurring series.
@@ -152,7 +149,7 @@ export default function RescheduleDialog({ meeting, agenda, onClose, onSuccess }
       newDate: dateStr,
       newTime: timeStr,
       timezone: "America/Los_Angeles",
-      durationMinutes: originalDurationMinutes,
+      durationMinutes,
       orgId: meeting.org_id || null,
       ...(patternMode ? { frequency, title: newTitle } : {}),
       new_date_iso: newDateIso,  // passed through for Firestore write only
@@ -161,35 +158,28 @@ export default function RescheduleDialog({ meeting, agenda, onClose, onSuccess }
 
   return (
     <Dialog open onClose={mutation.isPending ? undefined : onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>
-        Reschedule meeting
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          {meeting.title || "(untitled)"} · currently {format(originalStart, "EEE MMM d, h:mm a")}
+      <DialogTitle sx={{ pb: 1 }}>
+        <Typography component="span" sx={{ display: "block", fontFamily: t.serif, fontSize: 22, fontWeight: 600, color: t.ink }}>
+          Reschedule meeting
+        </Typography>
+        <Typography component="span" variant="body2" sx={{ display: "block", mt: 0.5, color: t.ink3 }}>
+          <Box component="span" sx={{ color: t.ink2, fontWeight: 600 }}>{meeting.title || "(untitled)"}</Box>
+          {" · currently "}{format(originalStart, "EEE MMM d, h:mm")}–{format(addMinutes(originalStart, originalDurationMinutes), "h:mm a")}
         </Typography>
       </DialogTitle>
       <DialogContent>
-        <Stack spacing={3} sx={{ pt: 1 }}>
+        <Stack spacing={2.5} sx={{ pt: 1 }}>
           {isRecurring && (
-            <FormControl>
-              <FormLabel>Scope</FormLabel>
-              <RadioGroup row value={mode} onChange={(e) => setMode(e.target.value)}>
-                <FormControlLabel
-                  value="instance"
-                  control={<Radio size="small" />}
-                  label={`Just this meeting (${format(originalStart, "MMM d")})`}
-                />
-                <FormControlLabel
-                  value="series"
-                  control={<Radio size="small" />}
-                  label="Entire series"
-                />
-                <FormControlLabel
-                  value="pattern"
-                  control={<Radio size="small" />}
-                  label="Change schedule"
-                />
-              </RadioGroup>
-            </FormControl>
+            <SegmentedChoice
+              label="Change"
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: "instance", label: "This meeting", hint: format(originalStart, "MMM d") },
+                { value: "series", label: "Entire series", hint: "time & length" },
+                { value: "pattern", label: "Change schedule", hint: "day & cadence" },
+              ]}
+            />
           )}
 
           {patternMode && (
@@ -201,43 +191,48 @@ export default function RescheduleDialog({ meeting, agenda, onClose, onSuccess }
                 size="small"
                 fullWidth
               />
-              <FormControl>
-                <FormLabel>Repeats</FormLabel>
-                <RadioGroup row value={frequency} onChange={(e) => setFrequency(e.target.value)}>
-                  <FormControlLabel value="weekly" control={<Radio size="small" />} label="Weekly" />
-                  <FormControlLabel value="biweekly" control={<Radio size="small" />} label="Every 2 weeks" />
-                </RadioGroup>
-              </FormControl>
+              <SegmentedChoice
+                label="Repeats"
+                value={frequency}
+                onChange={setFrequency}
+                options={[
+                  { value: "weekly", label: "Weekly" },
+                  { value: "biweekly", label: "Every 2 weeks" },
+                ]}
+              />
             </>
           )}
 
-          <Stack direction="row" spacing={2}>
+          <Stack spacing={1.25}>
             {!seriesTimeOnly && (
-              <DatePicker
+              <ExpandingDateField
                 label={patternMode ? "First meeting on new schedule" : "New date"}
                 value={newDate}
                 onChange={setNewDate}
                 disablePast={patternMode}
-                slotProps={{ textField: { size: "small", fullWidth: true } }}
               />
             )}
-            <TimePicker
-              label="New time"
+            <ExpandingTimeField
+              label={seriesTimeOnly ? "New time (every meeting)" : "New time"}
               value={newTime}
               onChange={setNewTime}
-              minutesStep={15}
-              slotProps={{ textField: { size: "small", fullWidth: true } }}
+              endMinutes={durationMinutes}
             />
           </Stack>
 
+          <DurationChips value={durationMinutes} onChange={setDurationMinutes} />
+
           <Typography variant="caption" color="text.secondary">
-            {seriesTimeOnly && "Changes the time of every meeting in the series; the day of the week stays the same. "}
+            {seriesTimeOnly && "Changes the time and length of every meeting in the series, past ones included; the day of the week stays the same. "}
             {patternMode && newDate && !isNaN(newDate) && (
               `Meets ${frequency === "weekly" ? "every" : "every other"} ${format(newDate, "EEEE")} from ${format(newDate, "MMM d")}. ` +
               "Same series, agenda and Teams link. Earlier meetings in this series, past and upcoming, " +
               "come off everyone's calendars. "
             )}
-            Times shown in Pacific (Vistamar HQ). Duration preserved at {originalDurationMinutes} min.
+            {durationMinutes !== originalDurationMinutes && newTime && !isNaN(newTime) &&
+              `Length changes from ${durationLabel(originalDurationMinutes)} to ${durationLabel(durationMinutes)} ` +
+              `(${format(newTime, "h:mm")}–${format(addMinutes(newTime, durationMinutes), "h:mm a")}). `}
+            Times shown in Pacific (Vistamar HQ).
             Attendees get the updated invite by email from Google Calendar; the Outlook
             calendar on meetings@ is updated to match.
           </Typography>
@@ -250,6 +245,7 @@ export default function RescheduleDialog({ meeting, agenda, onClose, onSuccess }
         <Button
           variant="contained"
           onClick={handleSubmit}
+          sx={{ bgcolor: t.copper, "&:hover": { bgcolor: "#9e6229" } }}
           disabled={mutation.isPending}
         >
           {patternMode
