@@ -18,13 +18,15 @@ Andy's request: change a meeting's length while rescheduling (first use: GV - We
 
 - Unit: 5/5 pass. `npm run build` passes.
 - Local app (headless agent-browser, Andy approved): opened Reschedule on GV Dec 7 from the Calendar; checked This meeting, expanded calendar, Entire series + 30 min + time grid. Nothing submitted.
-- Not checked locally: the dialog opened from the Agenda page (same component).
 - Pre-push review: no Critical/Important. Fixed: a "This meeting" length change no longer writes `durationMinutes` to the series-shared agenda (`95ffac6`, test added, 6/6).
 - Prod (Vercel deploy of `95ffac6`, Claude in Chrome, Andy approved the submit): GV - Weekly → Entire series, 10:00, 30 min. Dialog closed with no error (Google + Outlook both succeeded). Popovers show Dec 7 and Dec 21 at 10:00–10:30 AM.
 
 ## GV live change (2026-12-07)
 
-- Series `ea74a0v5at8tqo46ka8mtth368` changed to 10:00–10:30 AM PT, every meeting (past ones included). Google emailed the updated invite to all attendees. The one-off Dec 2 1:30 PM meeting was not re-checked.
+- Series `ea74a0v5at8tqo46ka8mtth368` changed to 10:00–10:30 AM PT, every meeting (past ones included). Google emailed the updated invite to all attendees.
+- Read-only check, both calendars, 2026-11-20 → 2027-01-31: Google master and every instance 10:00–10:30; the moved Dec 2 instance kept its move and is now 1:30–2:00 PM. Outlook master and every occurrence 10:00–10:30, but Outlook dropped the Nov 30 → Dec 2 move (shows Nov 30 10:00). Andy chose to leave that past Outlook-only occurrence as is.
+- Agenda page (local build, same data): Reschedule shows "currently Mon Dec 7, 10:00–10:30 AM" with 30 min selected.
+- Lesson: an Entire-series change wipes Outlook exceptions (Graph resets them when the master's time changes); Google keeps them.
 
 ## Deferred
 
