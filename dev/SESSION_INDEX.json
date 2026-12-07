@@ -606,6 +606,15 @@
       "folder": "dev/sessions/v0_4_28_Andrew_SERIES_CADENCE/",
       "date_closed": "2026-11-17",
       "status": "complete"
+    },
+    {
+      "session_id": "SES-20261207-Andrew-v0.4.29-reschedule-length",
+      "developer": "Andrew",
+      "date": "2026-12-07",
+      "commit_start": "240d7f8",
+      "summary": "Reschedule dialog sets the meeting length (all modes) and uses an expanding calendar + time grid instead of the MUI picker popovers. GV - Weekly to 30 min from 2026-12-07.",
+      "folder": "dev/sessions/v0_4_29_Andrew_RESCHEDULE_LENGTH/",
+      "status": "active"
     }
   ]
 }
