@@ -240,6 +240,7 @@ export default function NewMeetingDialog({ orgs, users, onClose }) {
         date: isRecurring ? null : dateStr,
         time: isRecurring ? null : timeStr,
         timezone: "America/Los_Angeles",
+        durationMinutes,
         attendees: apiAttendees,
       });
 

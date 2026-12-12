@@ -616,6 +616,16 @@
       "folder": "dev/sessions/v0_4_29_Andrew_RESCHEDULE_LENGTH/",
       "date_closed": "2026-12-07",
       "status": "complete"
+    },
+    {
+      "session_id": "SES-20261211-Andrew-v0.4.31-new-meeting-length",
+      "developer": "Andrew",
+      "date": "2026-12-11",
+      "commit_start": "360f5b4",
+      "summary": "New Meeting and Schedule Meeting forms: the chosen length now reaches both calendars instead of every new meeting being booked for one hour.",
+      "folder": "dev/sessions/v0_4_31_Andrew_NEW_MEETING_LENGTH/",
+      "date_closed": "2026-12-11",
+      "status": "complete"
     }
   ]
 }

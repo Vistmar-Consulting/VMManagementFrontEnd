@@ -34,9 +34,11 @@ function toLocalIso(date, time) {
   return `${date}T${t}`;
 }
 
-function addOneHour(localIso) {
+// Same wall-clock arithmetic as reschedule.js: treat the local ISO as UTC, add
+// the minutes, strip the Z. The timezone travels separately in the payloads.
+function addMinutes(localIso, minutes) {
   const d = new Date(`${localIso}Z`);
-  d.setUTCHours(d.getUTCHours() + 1);
+  d.setUTCMinutes(d.getUTCMinutes() + minutes);
   return d.toISOString().slice(0, 19);
 }
 
@@ -46,7 +48,7 @@ export default async function handler(req, res) {
   if (!(await requireAuth(req, res))) return;
 
   try {
-    const { agenda_id, org_id, title, cadence, date, time, timezone, attendees } = req.body;
+    const { agenda_id, org_id, title, cadence, date, time, timezone, duration_minutes, attendees } = req.body;
 
     if (!org_id || !title || !timezone) {
       return res.status(400).json({ error: "Missing required fields: org_id, title, timezone" });
@@ -57,12 +59,18 @@ export default async function handler(req, res) {
     if (cadence && (!cadence.startDate || !cadence.time)) {
       return res.status(400).json({ error: "Recurring events require cadence.startDate and cadence.time" });
     }
+    // One hour only when no length is sent. A bad length is refused rather than
+    // booked as an hour, because the invites go out immediately.
+    const durMin = duration_minutes ?? 60;
+    if (!Number.isInteger(durMin) || durMin <= 0) {
+      return res.status(400).json({ error: "duration_minutes must be a positive whole number of minutes" });
+    }
 
     const fullAttendees = withSilentProxies(attendees);
     const startLocal = cadence
       ? toLocalIso(cadence.startDate, cadence.time)
       : toLocalIso(date, time);
-    const endLocal = addOneHour(startLocal);
+    const endLocal = addMinutes(startLocal, durMin);
     const rrule = cadence ? cadenceToRrule(cadence) : null;
     const startDateForRecurrence = cadence ? cadence.startDate : date;
 

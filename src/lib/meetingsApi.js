@@ -121,8 +121,9 @@ export function patchAttendees({ orgId, eventId, add, remove, applyTo }) {
 // attendees from meetings@. For one-time meetings pass `date` + `time` and
 // `cadence: null`; for recurring pass `cadence: { frequency, day, startDate,
 // time, ordinal? }` and omit top-level date/time.
+// durationMinutes is the meeting's length (the server books 60 if omitted).
 // Response: { agenda_id, eventId, m365EventId, seriesId, teamsUrl, iCalUID }
-export function createMeeting({ orgId, title, agendaId, cadence, date, time, timezone, attendees }) {
+export function createMeeting({ orgId, title, agendaId, cadence, date, time, timezone, durationMinutes, attendees }) {
   return call("create", {
     method: "POST",
     body: {
@@ -133,6 +134,7 @@ export function createMeeting({ orgId, title, agendaId, cadence, date, time, tim
       date: date || null,
       time: time || null,
       timezone: timezone || "America/Los_Angeles",
+      duration_minutes: durationMinutes,
       attendees: attendees || [],
     },
   });
