@@ -30,6 +30,7 @@
 
 import chat, { makeChatHandler } from "./_handlers/chat.js";
 import { AGENDA_CHAT_SYSTEM_PROMPT, AGENDA_CHAT_TOOLS } from "./_handlers/agendaChatTools.js";
+import fireflies from "./_handlers/fireflies.js";
 import generate from "./_handlers/generate.js";
 import prepare from "./_handlers/prepare.js";
 import refine from "./_handlers/refine.js";
@@ -43,7 +44,7 @@ export const config = { maxDuration: 300 };
 // Agenda Chat (agenda page) shares Board Chat's handler with its own prompt + tools.
 const agendaChat = makeChatHandler({ system: AGENDA_CHAT_SYSTEM_PROMPT, tools: AGENDA_CHAT_TOOLS });
 
-const ROUTES = { chat, generate, prepare, refine, "sync-board": syncBoard, "agenda-chat": agendaChat };
+const ROUTES = { chat, fireflies, generate, prepare, refine, "sync-board": syncBoard, "agenda-chat": agendaChat };
 
 export default async function handler(req, res) {
   // Vercel populates req.query.action from the [action] path segment.

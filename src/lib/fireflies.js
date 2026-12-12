@@ -1,80 +1,31 @@
-// Fireflies GraphQL client.
-//
-// Ported verbatim from Console archive src/pages/pages/Agenda.jsx:109-205
-// (firefliesQuery + the three queries + timestamp helpers). The Bearer key is
-// public-by-design (every browser session sends it); in dev we go through the
-// Vite /fireflies-api proxy purely to dodge CORS, in prod we hit Fireflies
-// directly. See vite.config.js for the proxy.
+// Fireflies client. Calls our server route, which runs the query with the
+// server's key (api/ai/_handlers/fireflies.js — the queries live there too).
 //
 // Plan: Fireflies Business plan (60 req/min, unlimited storage — upgraded
 // 2026-04-06). The aggressive localStorage caching in the card/modal keeps us
 // well under the throttle in practice.
 
-const FIREFLIES_URL = import.meta.env.DEV
-  ? "/fireflies-api/graphql"
-  : "https://api.fireflies.ai/graphql";
+import { auth } from "../firebase.js";
 
-const FIREFLIES_KEY = import.meta.env.VITE_FIREFLIES_KEY;
+// Operation names the server knows. Passed to firefliesQuery as its first argument.
+export const GQL_MEETING_LIST = "meetingList"; // { limit, skip }
+export const GQL_MEETING_DETAIL = "meetingDetail"; // { transcriptId }
+export const GQL_TRANSCRIPT_SENTENCES = "transcriptSentences"; // { transcriptId }
 
-export async function firefliesQuery(query, variables = {}) {
-  const res = await fetch(FIREFLIES_URL, {
+export async function firefliesQuery(operation, variables = {}) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in");
+  const res = await fetch("/api/ai/fireflies", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${FIREFLIES_KEY}`,
-    },
-    body: JSON.stringify({ query, variables }),
+    headers: { "Content-Type": "application/json", "X-User-Token": await user.getIdToken() },
+    body: JSON.stringify({ operation, variables }),
   });
   if (!res.ok) {
-    const errBody = await res.text().catch(() => "");
-    throw new Error(`Fireflies API error: ${res.status} — ${errBody}`);
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Fireflies request failed: ${res.status} ${res.statusText}`);
   }
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0].message);
-  return json.data;
+  return (await res.json()).data;
 }
-
-export const GQL_MEETING_LIST = `
-  query Transcripts($limit: Int, $skip: Int) {
-    transcripts(limit: $limit, skip: $skip) {
-      id title date duration
-      participants
-      meeting_attendees { email displayName }
-    }
-  }
-`;
-
-export const GQL_MEETING_DETAIL = `
-  query Transcript($transcriptId: String!) {
-    transcript(id: $transcriptId) {
-      id title date duration
-      summary {
-        overview short_overview bullet_gist
-        action_items outline shorthand_bullet
-        keywords topics_discussed
-      }
-    }
-  }
-`;
-
-export const GQL_TRANSCRIPT_SENTENCES = `
-  query TranscriptSentences($transcriptId: String!) {
-    transcript(id: $transcriptId) {
-      duration
-      sentences {
-        index
-        speaker_name
-        text
-        start_time
-        end_time
-      }
-      speakers {
-        id
-        name
-      }
-    }
-  }
-`;
 
 // Parse "(47:45 - 52:00)" → { start: 2865, end: 3120 }
 // Parse "(06:27)" → { start: 387, end: 387 }

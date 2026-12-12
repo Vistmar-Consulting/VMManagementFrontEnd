@@ -626,6 +626,15 @@
       "folder": "dev/sessions/v0_4_31_Andrew_NEW_MEETING_LENGTH/",
       "date_closed": "2026-12-11",
       "status": "complete"
+    },
+    {
+      "session_id": "SES-20261211-Andrew-v0.4.33-fireflies-server-route",
+      "developer": "Andrew",
+      "date": "2026-12-11",
+      "commit_start": "4b93cbe",
+      "summary": "Fireflies calls go through the server: POST /api/ai/fireflies runs the app's three fixed reads.",
+      "folder": "dev/sessions/v0_4_33_Andrew_FIREFLIES_SERVER_ROUTE/",
+      "status": "active"
     }
   ]
 }
