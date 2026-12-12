@@ -628,6 +628,16 @@
       "status": "complete"
     },
     {
+      "session_id": "SES-20261211-Andrew-v0.4.32-fireflies-agenda-picker",
+      "developer": "Andrew",
+      "date": "2026-12-11",
+      "commit_start": "360f5b4",
+      "summary": "Fireflies picker offers the agenda the calendar opens instead of the first same-name agenda; same-name options are told apart.",
+      "folder": "dev/sessions/v0_4_32_Andrew_FIREFLIES_AGENDA_PICKER/",
+      "date_closed": "2026-12-11",
+      "status": "complete"
+    },
+    {
       "session_id": "SES-20261211-Andrew-v0.4.33-fireflies-server-route",
       "developer": "Andrew",
       "date": "2026-12-11",

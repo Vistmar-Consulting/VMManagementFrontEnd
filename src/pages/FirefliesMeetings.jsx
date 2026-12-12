@@ -31,18 +31,24 @@ import Add from "@mui/icons-material/Add";
 import Close from "@mui/icons-material/Close";
 import Refresh from "@mui/icons-material/Refresh";
 import Search from "@mui/icons-material/Search";
-import { format } from "date-fns";
+import { addDays, format, startOfDay } from "date-fns";
 import { arrayRemove, arrayUnion, doc, serverTimestamp, updateDoc } from "firebase/firestore";
 
 import { db } from "../firebase.js";
 import { useAuth } from "../contexts/AuthContext.jsx";
 import { useCollection } from "../hooks/useCollection.js";
 import { firefliesQuery, GQL_MEETING_LIST } from "../lib/fireflies.js";
+import { firefliesAgendaOptions } from "../lib/firefliesAgendaOptions.js";
+import { listMeetings } from "../lib/meetingsApi.js";
 import { t } from "../theme/tokens.js";
 import { MiniPill } from "../components/firefliesStyled.js";
 import MeetingDetailModal from "../components/MeetingDetailModal.jsx";
 
 const PAGE_SIZE = 50;
+
+// How far ahead to look for an agenda's next meeting. Long enough to include
+// the next occurrence of a quarterly series (up to 14 weeks apart).
+const UPCOMING_DAYS = 100;
 
 export default function FirefliesMeetings() {
   const { user } = useAuth();
@@ -83,15 +89,28 @@ export default function FirefliesMeetings() {
   // All agendas (Firestore) — to resolve which agendas each title is mapped to
   // and to power the "map to agenda" autocomplete.
   const { data: agendas } = useCollection("agendas");
-  // calendar_series — to keep the "map to agenda" dropdown to ACTIVE meetings
-  // only (drop archived/cancelled series + orphaned agendas whose series was
-  // deleted; dedupe per meeting).
+  const { data: orgs } = useCollection("organizations");
+  // calendar_series — to keep the "map to agenda" dropdown to ACTIVE meetings.
   const { data: seriesDocs } = useCollection("calendar_series");
   const seriesById = useMemo(() => {
     const m = {};
     for (const s of seriesDocs || []) m[s.id] = s;
     return m;
   }, [seriesDocs]);
+
+  // Upcoming calendar meetings (read-only) — decides which of several same-name
+  // agendas is the one the calendar opens. Shares the "meetings-list" key
+  // prefix so creating, moving or cancelling a meeting refreshes it.
+  const upcomingWindow = useMemo(() => {
+    const today = startOfDay(new Date());
+    return { start: today.toISOString(), end: addDays(today, UPCOMING_DAYS).toISOString() };
+  }, []);
+  const upcomingQuery = useQuery({
+    queryKey: ["meetings-list", "upcoming", upcomingWindow.start, upcomingWindow.end],
+    queryFn: () => listMeetings(upcomingWindow),
+    staleTime: 60 * 60_000,
+    retry: 0,
+  });
 
   // Reverse index: lowercased title -> [{ agendaId, agendaTitle, storedTitle }].
   // storedTitle is the EXACT string in the agenda's array (needed for an exact
@@ -131,26 +150,17 @@ export default function FirefliesMeetings() {
       .sort((a, b) => (b.latest || 0) - (a.latest || 0));
   }, [listData]);
 
-  // Active agendas only: a non-empty title + a resolvable series that isn't
-  // archived or cancelled (orphaned agendas whose series was deleted are also
-  // dropped). Deduped per meeting (title + org) so recurring base/_R doubles
-  // collapse to one option. Junk test agendas should be deleted at the source;
-  // this just keeps the picker usable.
+  // Empty until the calendar answers, so a pick can't land on the wrong one of
+  // two same-name agendas. If it fails, all of them are listed, told apart.
   const agendaOptions = useMemo(() => {
-    const byMeeting = new Map();
-    for (const a of agendas || []) {
-      const label = (a.title || "").trim();
-      if (!label) continue;
-      const s = seriesById[a.calendarSeriesId || a.id];
-      if (!s) continue; // orphaned (series deleted) → not an active meeting
-      if (s.archived || s.status === "cancelled") continue;
-      const key = `${label.toLowerCase()}|${a.organizationId || s.organizationId || ""}`;
-      if (!byMeeting.has(key)) {
-        byMeeting.set(key, { id: a.id, label, organizationId: a.organizationId || s.organizationId || null });
-      }
-    }
-    return [...byMeeting.values()].sort((x, y) => x.label.localeCompare(y.label));
-  }, [agendas, seriesById]);
+    if (upcomingQuery.isPending) return [];
+    return firefliesAgendaOptions({
+      agendas,
+      seriesById,
+      orgs,
+      upcoming: upcomingQuery.data ? upcomingQuery.data.meetings || [] : null,
+    });
+  }, [agendas, seriesById, orgs, upcomingQuery.isPending, upcomingQuery.data]);
 
   const rows = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -255,6 +265,12 @@ export default function FirefliesMeetings() {
         <Typography sx={{ fontSize: 12, color: t.red, mb: 1.5 }}>{writeError}</Typography>
       )}
 
+      {upcomingQuery.isError && !upcomingQuery.data && (
+        <Typography sx={{ fontSize: 12, color: t.red, mb: 1.5 }}>
+          The calendar could not be checked ({upcomingQuery.error.message}). Agendas that share a name are all listed.
+        </Typography>
+      )}
+
       {/* Column header */}
       <Box sx={{ display: { xs: "none", md: "grid" }, gridTemplateColumns: "1fr 70px 200px 1.4fr", gap: 2, px: 2, pb: 1 }}>
         {["Fireflies title", "Recs", "Date range", "Mapped to"].map((h) => (
@@ -324,6 +340,16 @@ export default function FirefliesMeetings() {
                   <Autocomplete
                     size="small"
                     options={agendaOptions}
+                    loading={upcomingQuery.isPending}
+                    loadingText="Checking the calendar…"
+                    renderOption={(props, o) => (
+                      <li {...props} key={o.id}>
+                        <Box>
+                          <Typography sx={{ fontSize: 13 }}>{o.label}</Typography>
+                          {o.detail && <Typography sx={{ fontSize: 11, color: t.ink3 }}>{o.detail}</Typography>}
+                        </Box>
+                      </li>
+                    )}
                     autoHighlight
                     openOnFocus
                     sx={{ minWidth: 220 }}
