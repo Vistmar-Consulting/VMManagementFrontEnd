@@ -53,7 +53,15 @@ describe("firefliesAgendaOptions", () => {
   it("offers the calendar's agenda even while it still points at a cancelled split piece", () => {
     const agendas = [agenda("aaa"), agenda("bbb", { calendarSeriesId: "bbb_R20260818T200000" })];
     const options = run(agendas, [{ series_id: "bbb_R20261118T200000", date: "2026-12-15T12:00:00" }], {
-      seriesExtra: { bbb_R20260818T200000: { status: "cancelled" } },
+      seriesExtra: { bbb_R20260818T200000: { status: "cancelled", archived: true } },
+    });
+    expect(ids(options)).toEqual(["bbb"]);
+  });
+
+  it("ignores calendar events of a series that was archived in the app", () => {
+    const agendas = [agenda("aaa"), agenda("bbb")];
+    const options = run(agendas, [{ series_id: "aaa", date: "2026-12-14T12:00:00" }, { series_id: "bbb", date: "2026-12-15T12:00:00" }], {
+      seriesExtra: { aaa: { archived: true } },
     });
     expect(ids(options)).toEqual(["bbb"]);
   });

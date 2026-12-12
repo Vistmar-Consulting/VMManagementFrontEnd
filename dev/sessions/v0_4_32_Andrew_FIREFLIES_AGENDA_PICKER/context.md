@@ -29,7 +29,7 @@ Confirmed read-only on the live Fireflies page: several names have two or more a
 
 ## Verification
 
-- Tests first: page test reproduced the wrong link, then passed. The review findings were reproduced by 8 failing tests, then passed (22/22 in the two picker files). Build passes.
+- Tests first: page test reproduced the wrong link, then passed. The review findings were reproduced by failing tests, then passed (24/24 in the two picker files). Build passes.
 - Browser: real page with stubbed data and no live calls. Nothing linked.
 - Not checked live: the picker against the real calendar list.
 

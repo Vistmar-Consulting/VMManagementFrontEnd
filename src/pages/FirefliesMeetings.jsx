@@ -115,7 +115,7 @@ export default function FirefliesMeetings() {
   });
   // React Query keeps the previous list while it refetches and after a failed
   // refetch. That list may predate a replaced series, so it must not decide.
-  const checkingCalendar = upcomingQuery.isPending || (upcomingQuery.isFetching && upcomingQuery.isStale);
+  const checkingCalendar = upcomingQuery.isPending || upcomingQuery.isFetching;
   const upcoming = useMemo(() => (upcomingQuery.isError ? null : upcomingQuery.data?.meetings || []), [upcomingQuery.isError, upcomingQuery.data]);
 
   // Reverse index: lowercased title -> [{ agendaId, agendaTitle, storedTitle }].

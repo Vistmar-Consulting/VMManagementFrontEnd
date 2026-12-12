@@ -134,4 +134,12 @@ describe("Fireflies agenda picker", () => {
     expect(await openPicker(client)).toHaveLength(2);
     expect(screen.getByText(/could not be checked/i)).toBeInTheDocument();
   });
+
+  it("waits for the calendar after Refresh is pressed, even when the list is recent", async () => {
+    await openPicker();
+    listMeetingsMock.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(screen.getByTestId("RefreshIcon").closest("button"));
+    expect(await screen.findByText("Checking the calendar…")).toBeInTheDocument();
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+  });
 });

@@ -11,9 +11,11 @@ import { format, parseISO } from "date-fns";
 import { agendaIdForMeeting, baseSeriesId } from "./agendaIds.js";
 
 // agendaId → its next meeting { at, allDay }, keyed exactly as the calendar opens it.
-function nextMeetingByAgenda(upcoming) {
+// Like the Calendar page, leaves out meetings whose series was archived in the app.
+function nextMeetingByAgenda(upcoming, seriesById) {
   const next = new Map();
   for (const m of upcoming || []) {
+    if (seriesById[m.series_id || m.event_id]?.archived) continue;
     const id = agendaIdForMeeting(m);
     const at = m.date ? parseISO(m.date) : null;
     if (!id || !at || Number.isNaN(at.getTime())) continue;
@@ -32,7 +34,7 @@ function nextMeetingByAgenda(upcoming) {
  * for a unique name that is on the calendar (or when the calendar is unknown).
  */
 export function firefliesAgendaOptions({ agendas, seriesById, orgs, upcoming }) {
-  const next = nextMeetingByAgenda(upcoming);
+  const next = nextMeetingByAgenda(upcoming, seriesById);
 
   // The agenda's next meeting. Normally keyed by its own id. A meeting created
   // in the app has its agenda under a random id until the Calendar page creates
@@ -41,8 +43,8 @@ export function firefliesAgendaOptions({ agendas, seriesById, orgs, upcoming }) 
   const baseIdOf = (a) => baseSeriesId(a.calendarSeriesId || a.id);
   const nextFor = (a) => next.get(a.id) || (agendaIds.has(baseIdOf(a)) ? null : next.get(baseIdOf(a))) || null;
 
-  // Active agendas only: titled, not archived, and either on the calendar or
-  // with a series that exists and is not cancelled. (An agenda on the calendar
+  // Active agendas only: titled, and either on the calendar or with a series
+  // that exists and is not archived or cancelled. (An agenda on the calendar
   // can still point at a cancelled split piece until the Calendar page updates
   // it.) Grouped per meeting name + org.
   const groups = new Map();
@@ -50,8 +52,8 @@ export function firefliesAgendaOptions({ agendas, seriesById, orgs, upcoming }) 
     const label = (a.title || "").trim();
     const s = seriesById[a.calendarSeriesId || a.id];
     const meeting = nextFor(a);
-    if (!label || s?.archived) continue;
-    if (!meeting && (!s || s.status === "cancelled")) continue;
+    if (!label) continue;
+    if (!meeting && (!s || s.archived || s.status === "cancelled")) continue;
     const organizationId = a.organizationId || s?.organizationId || null;
     const key = `${label.toLowerCase()}|${organizationId || ""}`;
     if (!groups.has(key)) groups.set(key, []);
