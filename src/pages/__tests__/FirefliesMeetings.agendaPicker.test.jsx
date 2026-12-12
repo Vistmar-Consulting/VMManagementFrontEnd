@@ -5,7 +5,7 @@
 // had since been replaced. The stored meetingDatetime cannot settle it: a
 // replaced series keeps the future date it had when it was last synced.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const listMeetingsMock = vi.fn();
@@ -39,9 +39,9 @@ const agenda = (id, extra = {}) => ({
 });
 const series = (id) => ({ id, status: "scheduled", organizationId: "acme" });
 
-async function openPicker() {
+async function openPicker(client = new QueryClient()) {
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <FirefliesMeetings />
     </QueryClientProvider>,
   );
@@ -96,6 +96,42 @@ describe("Fireflies agenda picker", () => {
     listMeetingsMock.mockRejectedValue(new Error("calendar down"));
     const options = await openPicker();
     expect(options).toHaveLength(2);
+    expect(screen.getByText(/could not be checked/i)).toBeInTheDocument();
+  });
+
+  // Visit once while only "aaa" is on the calendar, then replace the series.
+  async function visitThenReplace() {
+    const client = new QueryClient();
+    listMeetingsMock.mockResolvedValue({ meetings: [{ series_id: "aaa", event_id: "aaa_1", date: inDays(3) }] });
+    await openPicker(client);
+    cleanup();
+    await client.invalidateQueries({ queryKey: ["meetings-list"] });
+    return client;
+  }
+
+  it("waits for the new calendar list instead of deciding from the old one", async () => {
+    const client = await visitThenReplace();
+    let answer;
+    listMeetingsMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    render(
+      <QueryClientProvider client={client}>
+        <FirefliesMeetings />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByText("Map", { selector: "button" }));
+    expect(await screen.findByText("Checking the calendar…")).toBeInTheDocument();
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+    answer({ meetings: [{ series_id: "bbb", event_id: "bbb_1", date: inDays(3) }] });
+    await waitFor(() => expect(document.querySelectorAll('[role="option"]')).toHaveLength(1), { timeout: 5000 });
+    fireEvent.click(document.querySelector('[role="option"]'));
+    await waitFor(() => expect(updateDocMock).toHaveBeenCalled());
+    expect(updateDocMock.mock.calls[0][0]).toBe("bbb");
+  });
+
+  it("stops trusting the old list when the refresh fails", async () => {
+    const client = await visitThenReplace();
+    listMeetingsMock.mockRejectedValue(new Error("calendar down"));
+    expect(await openPicker(client)).toHaveLength(2);
     expect(screen.getByText(/could not be checked/i)).toBeInTheDocument();
   });
 });

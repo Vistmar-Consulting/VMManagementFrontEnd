@@ -101,16 +101,22 @@ export default function FirefliesMeetings() {
   // Upcoming calendar meetings (read-only) — decides which of several same-name
   // agendas is the one the calendar opens. Shares the "meetings-list" key
   // prefix so creating, moving or cancelling a meeting refreshes it.
-  const upcomingWindow = useMemo(() => {
-    const today = startOfDay(new Date());
-    return { start: today.toISOString(), end: addDays(today, UPCOMING_DAYS).toISOString() };
-  }, []);
+  const today = startOfDay(new Date()).toISOString(); // moves on in a tab left open overnight
+  const upcomingWindow = useMemo(
+    () => ({ start: today, end: addDays(new Date(today), UPCOMING_DAYS).toISOString() }),
+    [today],
+  );
   const upcomingQuery = useQuery({
     queryKey: ["meetings-list", "upcoming", upcomingWindow.start, upcomingWindow.end],
     queryFn: () => listMeetings(upcomingWindow),
     staleTime: 60 * 60_000,
+    refetchOnWindowFocus: true, // only once stale
     retry: 0,
   });
+  // React Query keeps the previous list while it refetches and after a failed
+  // refetch. That list may predate a replaced series, so it must not decide.
+  const checkingCalendar = upcomingQuery.isPending || (upcomingQuery.isFetching && upcomingQuery.isStale);
+  const upcoming = useMemo(() => (upcomingQuery.isError ? null : upcomingQuery.data?.meetings || []), [upcomingQuery.isError, upcomingQuery.data]);
 
   // Reverse index: lowercased title -> [{ agendaId, agendaTitle, storedTitle }].
   // storedTitle is the EXACT string in the agenda's array (needed for an exact
@@ -153,14 +159,9 @@ export default function FirefliesMeetings() {
   // Empty until the calendar answers, so a pick can't land on the wrong one of
   // two same-name agendas. If it fails, all of them are listed, told apart.
   const agendaOptions = useMemo(() => {
-    if (upcomingQuery.isPending) return [];
-    return firefliesAgendaOptions({
-      agendas,
-      seriesById,
-      orgs,
-      upcoming: upcomingQuery.data ? upcomingQuery.data.meetings || [] : null,
-    });
-  }, [agendas, seriesById, orgs, upcomingQuery.isPending, upcomingQuery.data]);
+    if (checkingCalendar) return [];
+    return firefliesAgendaOptions({ agendas, seriesById, orgs, upcoming });
+  }, [agendas, seriesById, orgs, checkingCalendar, upcoming]);
 
   const rows = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -252,9 +253,9 @@ export default function FirefliesMeetings() {
           label={<Typography sx={{ fontSize: 13, color: t.ink2 }}>Unmapped only</Typography>}
         />
         <Box sx={{ flex: 1 }} />
-        <Tooltip title="Refresh from Fireflies">
+        <Tooltip title="Refresh recordings and calendar">
           <span>
-            <IconButton size="small" onClick={() => refetch()} disabled={isFetching}>
+            <IconButton size="small" onClick={() => { refetch(); upcomingQuery.refetch(); }} disabled={isFetching}>
               {isFetching ? <CircularProgress size={16} /> : <Refresh sx={{ fontSize: 18 }} />}
             </IconButton>
           </span>
@@ -265,9 +266,9 @@ export default function FirefliesMeetings() {
         <Typography sx={{ fontSize: 12, color: t.red, mb: 1.5 }}>{writeError}</Typography>
       )}
 
-      {upcomingQuery.isError && !upcomingQuery.data && (
+      {upcomingQuery.isError && !checkingCalendar && (
         <Typography sx={{ fontSize: 12, color: t.red, mb: 1.5 }}>
-          The calendar could not be checked ({upcomingQuery.error.message}). Agendas that share a name are all listed.
+          The calendar could not be checked ({upcomingQuery.error.message}). Meetings that share a name are all listed.
         </Typography>
       )}
 
@@ -340,10 +341,10 @@ export default function FirefliesMeetings() {
                   <Autocomplete
                     size="small"
                     options={agendaOptions}
-                    loading={upcomingQuery.isPending}
+                    loading={checkingCalendar}
                     loadingText="Checking the calendar…"
-                    renderOption={(props, o) => (
-                      <li {...props} key={o.id}>
+                    renderOption={({ key: _key, ...props }, o) => (
+                      <li key={o.id} {...props}>
                         <Box>
                           <Typography sx={{ fontSize: 13 }}>{o.label}</Typography>
                           {o.detail && <Typography sx={{ fontSize: 11, color: t.ink3 }}>{o.detail}</Typography>}

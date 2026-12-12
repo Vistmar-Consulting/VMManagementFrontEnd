@@ -28,7 +28,44 @@ describe("firefliesAgendaOptions", () => {
   it("keeps an agenda whose meeting has ended when nothing current shares its name", () => {
     const [only, ...rest] = run([agenda("aaa")], []);
     expect(rest).toEqual([]);
-    expect(only).toMatchObject({ id: "aaa", label: "Team Sync", detail: null });
+    expect(only).toMatchObject({ id: "aaa", label: "Team Sync", detail: "no upcoming meeting" });
+  });
+
+  it("adds no detail to a unique name that is on the calendar, or when the calendar is unknown", () => {
+    expect(run([agenda("aaa")], [{ series_id: "aaa", date: "2026-12-15T12:00:00" }])[0].detail).toBeNull();
+    expect(run([agenda("aaa")], null)[0].detail).toBeNull();
+  });
+
+  // New Meeting saves its agenda under a random id; agendas/{series id} only
+  // exists once the Calendar page has loaded.
+  it("offers a new meeting's own agenda before the calendar page has created one", () => {
+    const agendas = [agenda("aaa"), agenda("Random1", { calendarSeriesId: "bbb" })];
+    const options = run(agendas, [{ series_id: "bbb", date: "2026-12-15T12:00:00" }]);
+    expect(ids(options)).toEqual(["Random1"]);
+    expect(options[0].detail).toBeNull();
+  });
+
+  it("says so when the only agenda with that name is not the one on the calendar", () => {
+    const options = run([agenda("aaa")], [{ series_id: "bbb", title: "Team Sync", date: "2026-12-15T12:00:00" }]);
+    expect(options).toMatchObject([{ id: "aaa", detail: "no upcoming meeting" }]);
+  });
+
+  it("offers the calendar's agenda even while it still points at a cancelled split piece", () => {
+    const agendas = [agenda("aaa"), agenda("bbb", { calendarSeriesId: "bbb_R20260818T200000" })];
+    const options = run(agendas, [{ series_id: "bbb_R20261118T200000", date: "2026-12-15T12:00:00" }], {
+      seriesExtra: { bbb_R20260818T200000: { status: "cancelled" } },
+    });
+    expect(ids(options)).toEqual(["bbb"]);
+  });
+
+  it("with the calendar unknown, keeps a copy unless the agenda it copies is listed too", () => {
+    const agendas = [agenda("aaa"), agenda("Copy1", { calendarSeriesId: "aaa" }), agenda("Random1", { calendarSeriesId: "bbb" })];
+    expect(ids(run(agendas, null))).toEqual(["aaa", "Random1"]);
+  });
+
+  it("shows an all-day meeting on its own day, without a time", () => {
+    const options = run([agenda("aaa"), agenda("bbb")], [{ series_id: "aaa", date: "2026-12-15" }, { series_id: "bbb", date: "2026-12-16T12:00:00" }]);
+    expect(options[0].detail).toBe("next Tue, Dec 15");
   });
 
   it("keeps a lone agenda even if it is not the one the calendar would open", () => {
