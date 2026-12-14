@@ -48,21 +48,30 @@ export async function saveReschedule({
     ...(effectiveMode === "pattern" ? { frequency, title } : {}),
   });
 
-  if (!agenda?.id) return { ...apiResult, agenda: { status: "none" } };
+  return {
+    ...apiResult,
+    agenda: await saveAgendaTime({ agenda, uid, mode: effectiveMode, newStart, durationMinutes, title }),
+  };
+}
+
+// Step 2 on its own, so a failed agenda write can be retried without
+// touching the calendars again.
+export async function saveAgendaTime({ agenda, uid, mode, newStart, durationMinutes, title }) {
+  if (!agenda?.id) return { status: "none" };
   try {
     await updateDoc(doc(db, "agendas", agenda.id), {
       meetingDatetime: newStart,
       // The agenda is shared by the whole series: a one-meeting length
       // change must not become every meeting's length.
-      ...(effectiveMode !== "instance" ? { durationMinutes } : {}),
+      ...(mode !== "instance" ? { durationMinutes } : {}),
       rescheduledFrom: agenda.meetingDatetime || null,
-      ...(effectiveMode === "pattern" && title ? { title } : {}),
+      ...(mode === "pattern" && title ? { title } : {}),
       updatedAt: serverTimestamp(),
       updatedByUid: uid || null,
     });
-    return { ...apiResult, agenda: { status: "updated" } };
+    return { status: "updated" };
   } catch (err) {
     console.error("[saveReschedule] Firestore agenda update failed (Graph + Google succeeded):", err);
-    return { ...apiResult, agenda: { status: "failed", error: err.message } };
+    return { status: "failed", error: err.message };
   }
 }

@@ -13,7 +13,7 @@ import { localDateIn, wallClockToInstant } from "../../api/meetings/_lib/instanc
 import { db } from "../firebase.js";
 import { agendaIdForMeeting } from "./agendaIds.js";
 import { listMeetings } from "./meetingsApi.js";
-import { saveReschedule } from "./saveReschedule.js";
+import { saveAgendaTime, saveReschedule } from "./saveReschedule.js";
 
 const TZ = "America/Los_Angeles";
 const ORGANIZER = "meetings@vistamarconsulting.com";
@@ -75,7 +75,10 @@ async function findAgenda(meeting) {
   const { docs } = await getDocs(
     query(collection(db, "agendas"), where("graphEventId", "==", meeting.m365EventId))
   );
-  return docs.length === 1 ? { ...docs[0].data(), id: docs[0].id } : null;
+  if (docs.length > 1) {
+    throw new Error("Several agendas belong to this meeting. Nothing was changed; open the Calendar page once, then apply again.");
+  }
+  return docs.length ? { ...docs[0].data(), id: docs[0].id } : null;
 }
 
 // Everything the user approved about the meeting except its time. RSVPs may change.
@@ -126,15 +129,29 @@ export function createMeetingCommands({ uid, onMoved }) {
     };
   }
 
-  // Throws unless the meeting is still as previewed. After a failed attempt it
-  // may already be at the new time; the server skips a calendar that has moved.
+  // Throws unless the meeting is still as previewed.
   async function assertUnchanged(p) {
-    const sameMeeting = (m) => m.event_id === p.meeting.event_id;
-    let now = (await meetingsAround(p.oldStart)).find(sameMeeting);
-    if (!now && p.attempted) now = (await meetingsAround(p.newStart)).find(sameMeeting);
-    const timeOk = now && (isAt(now, p.oldStart, p.oldMinutes) || (p.attempted && isAt(now, p.newStart, p.minutes)));
-    if (!timeOk || details(now) !== details(p.meeting)) {
+    const now = (await meetingsAround(p.oldStart)).find((m) => m.event_id === p.meeting.event_id);
+    if (!now || !isAt(now, p.oldStart, p.oldMinutes) || details(now) !== details(p.meeting)) {
       throw new Error("The meeting has changed since the preview. Nothing was sent; preview it again.");
+    }
+  }
+
+  // After a failed attempt the meeting may already be at the new time, and the
+  // server skips a calendar that has moved. But the server finds the meeting by
+  // its start: if another date of the series also starts at the old time, a
+  // retry would move that one too.
+  async function assertSafeToRetry(p) {
+    const same = (m) => (p.meeting.series_id ? m.series_id === p.meeting.series_id : m.event_id === p.meeting.event_id);
+    const all = [...await meetingsAround(p.oldStart), ...await meetingsAround(p.newStart)].filter(same);
+    const atOld = all.some((m) => Date.parse(m.date) === p.oldStart.getTime());
+    const moved = all.find((m) => isAt(m, p.newStart, p.minutes));
+    // A length-only change keeps the start, so old and new are one meeting.
+    const twin = atOld && p.newStart.getTime() !== p.oldStart.getTime() && (moved || p.googleMoved);
+    const current = moved || all.find((m) => isAt(m, p.oldStart, p.oldMinutes));
+    if (twin || !current || (p.googleMoved && !moved) || details(current) !== details(p.meeting)) {
+      throw new Error("The calendar no longer matches this move, so it was not retried. "
+        + "The earlier attempt may have emailed attendees; finish it in the app's Reschedule dialog.");
     }
   }
 
@@ -147,7 +164,7 @@ export function createMeetingCommands({ uid, onMoved }) {
 
     let agenda;
     try {
-      await assertUnchanged(p);
+      await (p.attempted ? assertSafeToRetry(p) : assertUnchanged(p));
       agenda = await findAgenda(p.meeting);
     } catch (err) {
       keepForRetry();
@@ -155,39 +172,40 @@ export function createMeetingCommands({ uid, onMoved }) {
     }
 
     try {
-      const result = await saveReschedule({
-        meeting: p.meeting,
-        agenda,
-        uid,
-        mode: "instance",
-        originalStart: p.oldStart,
-        newDate: p.newDate,
-        newTime: p.newTime,
-        newStart: p.newStart,
-        durationMinutes: p.minutes,
-      });
+      const change = { agenda, uid, mode: "instance", newStart: p.newStart, durationMinutes: p.minutes };
+      const agendaResult = p.calendarsMoved
+        // Only the agenda is left to do.
+        ? await saveAgendaTime({ ...change, mode: p.meeting.type === "recurring" ? "instance" : "series" })
+        : (await saveReschedule({
+          ...change, meeting: p.meeting, originalStart: p.oldStart, newDate: p.newDate, newTime: p.newTime,
+        })).agenda;
       onMoved?.();
-      const ok = result.agenda.status !== "failed";
-      if (!ok) { p.attempted = true; keepForRetry(); }
+      const ok = agendaResult.status !== "failed";
+      if (!ok) {
+        Object.assign(p, { attempted: true, googleMoved: true, calendarsMoved: true });
+        keepForRetry();
+      }
       return {
         ok,
         google: "updated",
         outlook: "updated",
-        agenda: result.agenda.status === "none" ? "no agenda found" : result.agenda.status,
-        ...(ok ? {} : { error: `The calendars moved but the agenda did not (${result.agenda.error}). Call apply again with the same previewId to finish.` }),
+        agenda: agendaResult.status === "none" ? "no agenda found" : agendaResult.status,
+        ...(ok ? {} : { error: `The calendars moved but the agenda did not (${agendaResult.error}). Call apply again with the same previewId to finish.` }),
       };
     } catch (err) {
       p.attempted = true;
+      p.googleMoved = p.googleMoved || !!err.partial;
       keepForRetry();
       const outcome = { ok: false, agenda: "not updated", error: err.message };
-      if (err.partial) {
+      if (p.googleMoved) {
         onMoved?.();
         return { ...outcome, google: "updated", outlook: "failed" };
       }
       // A 4xx is refused before any calendar is touched. Anything else (a
       // timeout, a dropped connection) may have stopped after Google moved.
-      const refused = err.status >= 400 && err.status < 500;
-      const state = refused ? "not changed" : "unknown, check the calendar";
+      // Once unknown, a later refusal does not settle it.
+      p.unknown = p.unknown || !(err.status >= 400 && err.status < 500);
+      const state = !p.unknown ? "not changed" : "unknown, check the calendar";
       return { ...outcome, google: state, outlook: state };
     }
   }

@@ -28,3 +28,9 @@ Committed on the branch. Not pushed or deployed; needs Andy's approval. Never ru
 ## Deferred (seen, not fixed)
 
 - The Reschedule dialog still closes normally when only the agenda write fails; the result now carries the failure, but the dialog does not show it.
+- Server, affects the dialog too: if an occurrence is moved back to its original slot and Outlook fails, the retry cannot finish (`findInstancesAt` + `wasMoved` in `google-calendar.js` rejects an occurrence on its own slot). The command reports Google updated, Outlook failed.
+- After a failed attempt, a page reload loses the preview; finish the move in the Reschedule dialog.
+
+## Verification
+
+Full suite (dummy Firebase config, all calendar and database calls stubbed) and the build pass. Independent code review done; its findings are fixed or listed above.

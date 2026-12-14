@@ -196,6 +196,44 @@ describe("apply", () => {
     expect(r.error).toMatch(/permission denied/);
     calendar = [meeting(MOVED)];
     expect(await commands.apply(id)).toMatchObject({ ok: true, agenda: "updated" });
+    expect(puts).toHaveLength(1); // the calendars are not touched again
+  });
+
+  it("a retry never moves another date of the series that starts at the old time", async () => {
+    const id = await previewed();
+    putReply = () => reply(502, { error: "Outlook down", partial: true });
+    await commands.apply(id);
+    const twin = meeting({ event_id: "ser1_twin" });
+    for (const now of [[meeting(MOVED), twin], [meeting(), { ...twin, ...MOVED }]]) {
+      calendar = now;
+      expect((await commands.apply(id)).error).toMatch(/not retried/);
+    }
+    expect(puts).toHaveLength(1);
+  });
+
+  it("a length-only change can be retried", async () => {
+    const id = await previewed({ newDate: "2026-12-15", newTime: "16:30", durationMinutes: 45 });
+    putReply = () => reply(502, { error: "Outlook down", partial: true });
+    await commands.apply(id);
+    calendar = [meeting({ end_date: "2026-12-15T17:15:00-08:00" })];
+    putReply = () => reply(200, { success: true });
+    expect((await commands.apply(id)).ok).toBe(true);
+  });
+
+  it("a retry that fails outright still says Google moved", async () => {
+    const id = await previewed();
+    putReply = () => reply(502, { error: "Outlook down", partial: true });
+    await commands.apply(id);
+    calendar = [meeting(MOVED)];
+    putReply = () => reply(500, { error: "no live occurrence" });
+    expect(await commands.apply(id)).toMatchObject({ ok: false, google: "updated", outlook: "failed" });
+  });
+
+  it("does not move the meeting when several agendas claim it", async () => {
+    delete docs["agendas/ser1"];
+    byGraphId = [{ id: "r1" }, { id: "r2" }];
+    expect((await commands.apply(await previewed())).error).toMatch(/Several agendas/);
+    expect(puts).toEqual([]);
   });
 
   it("reports Google moved but Outlook failed, and a retry sends the same request", async () => {
@@ -215,6 +253,8 @@ describe("apply", () => {
     putReply = () => reply(409, { error: "no binding" });
     expect(await commands.apply(id)).toMatchObject({ ok: false, google: "not changed", outlook: "not changed" });
     putReply = () => { throw new Error("Failed to fetch"); };
+    expect((await commands.apply(id)).google).toMatch(/unknown/);
+    putReply = () => reply(401, { error: "expired" });
     expect((await commands.apply(id)).google).toMatch(/unknown/);
     expect(updateDocMock).not.toHaveBeenCalled();
   });
