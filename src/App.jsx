@@ -5,6 +5,7 @@ import { AdapterDateFns } from "@mui/x-date-pickers/AdapterDateFns";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import AppRoutes from "./routes.jsx";
+import MeetingCommands from "./components/MeetingCommands.jsx";
 import { AuthProvider } from "./contexts/AuthContext.jsx";
 import theme from "./theme/index.js";
 
@@ -22,6 +23,7 @@ export default function App() {
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>
             <AuthProvider>
+              <MeetingCommands />
               <AppRoutes />
             </AuthProvider>
           </BrowserRouter>

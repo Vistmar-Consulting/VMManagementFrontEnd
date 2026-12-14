@@ -645,6 +645,15 @@
       "summary": "Fireflies calls go through the server: POST /api/ai/fireflies runs the app's three fixed reads.",
       "folder": "dev/sessions/v0_4_33_Andrew_FIREFLIES_SERVER_ROUTE/",
       "status": "active"
+    },
+    {
+      "session_id": "SES-20261214-Andrew-v0.4.35-reschedule-command",
+      "developer": "Andrew",
+      "date": "2026-12-14",
+      "commit_start": "8da930a",
+      "summary": "window.vmMeetings preview/apply: move one meeting from the signed-in page, sharing the Reschedule dialog's save steps.",
+      "folder": "dev/sessions/v0_4_35_Andrew_RESCHEDULE_COMMAND/",
+      "status": "active"
     }
   ]
 }

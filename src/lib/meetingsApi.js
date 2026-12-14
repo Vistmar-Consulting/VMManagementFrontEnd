@@ -37,7 +37,11 @@ async function call(path, { method = "GET", body, params } = {}) {
   const res = await fetch(url, opts);
   if (!res.ok) {
     const data = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(data.error || `HTTP ${res.status}`);
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    // Reschedule only: Google moved (attendees were emailed), Outlook did not.
+    err.partial = data.partial === true;
+    throw err;
   }
   return res.json();
 }

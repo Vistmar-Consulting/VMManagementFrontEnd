@@ -1,6 +1,6 @@
 // src/components/RescheduleDialog.jsx
 //
-// V2.1.1 dual-write reschedule:
+// V2.1.1 dual-write reschedule (saved by lib/saveReschedule.js):
 //   1. PUT /api/meetings/reschedule (patches Google, which emails attendees, then Graph)
 //   2. On success, write the new meetingDatetime + rescheduledFrom to the
 //      Firestore agenda doc that matches this meeting (joined via
@@ -24,10 +24,8 @@ import {
   Typography,
 } from "@mui/material";
 import { addMinutes, format } from "date-fns";
-import { doc, serverTimestamp, updateDoc } from "firebase/firestore";
 
-import { rescheduleMeeting } from "../lib/meetingsApi.js";
-import { db } from "../firebase.js";
+import { saveReschedule } from "../lib/saveReschedule.js";
 import { useAuth } from "../contexts/AuthContext.jsx";
 import { DurationChips, ExpandingDateField, ExpandingTimeField, SegmentedChoice, durationLabel } from "./ScheduleFields.jsx";
 import t from "../theme/tokens.js";
@@ -69,31 +67,10 @@ export default function RescheduleDialog({ meeting, agenda, onClose, onSuccess }
   const [frequency, setFrequency] = useState("weekly");
   const [title, setTitle] = useState(meeting?.title || "");
 
-  // Dual-write: call API, then mirror the new meetingDatetime to the
-  // matching Firestore agenda doc. Failure to update Firestore doesn't roll
-  // back the API write (Graph + Google are already moved) — it surfaces as
-  // a warning. Reconciliation will pick up the drift on next page load.
+  // A failed agenda write does not roll back the calendars (Graph + Google are
+  // already moved); reconciliation picks up the drift on the next page load.
   const mutation = useMutation({
-    mutationFn: async (vars) => {
-      const apiResult = await rescheduleMeeting(vars);
-      if (agenda?.id) {
-        try {
-          await updateDoc(doc(db, "agendas", agenda.id), {
-            meetingDatetime: new Date(`${vars.new_date_iso}`),
-            // The agenda is shared by the whole series: a one-meeting length
-            // change must not become every meeting's length.
-            ...(vars.mode !== "instance" ? { durationMinutes: vars.durationMinutes } : {}),
-            rescheduledFrom: agenda.meetingDatetime || null,
-            ...(vars.mode === "pattern" && vars.title ? { title: vars.title } : {}),
-            updatedAt: serverTimestamp(),
-            updatedByUid: user?.uid || null,
-          });
-        } catch (firestoreErr) {
-          console.error("[RescheduleDialog] Firestore agenda update failed (Graph + Google succeeded):", firestoreErr);
-        }
-      }
-      return apiResult;
-    },
+    mutationFn: saveReschedule,
     onSuccess: () => {
       setError(null);
       // Refresh the Calendar's cached meeting list everywhere (this dialog is
@@ -122,39 +99,26 @@ export default function RescheduleDialog({ meeting, agenda, onClose, onSuccess }
     const newTitle = patternMode && title.trim() !== (meeting?.title || "").trim() ? title.trim() : undefined;
     const dateStr = format(newDate, "yyyy-MM-dd");
     const timeStr = `${pad2(newTime.getHours())}:${pad2(newTime.getMinutes())}`;
-    // Construct a wall-clock ISO for the Firestore Timestamp write — uses the
+    // The same moment for the Firestore Timestamp write — uses the
     // local browser TZ same way the picker captured the inputs. Pacific is
     // hardcoded server-side in the API; Firestore stores the absolute instant.
     // A series time-only change keeps this occurrence's date (the date picker
     // is hidden and the server ignores it).
-    const newDateIso = (() => {
-      const d = new Date(seriesTimeOnly ? originalStart : newDate);
-      d.setHours(newTime.getHours(), newTime.getMinutes(), 0, 0);
-      return d.toISOString();
-    })();
-
-    // For recurring meetings, the eventId passed to the backend MUST be the
-    // recurring master id (series_id). Google's events.instances() rejects
-    // expanded-instance ids like "<master>_20260527T140000Z". For
-    // non-recurring meetings, event_id IS the master (no series exists).
-    const eventIdForApi = isRecurring ? meeting.series_id : meeting.event_id;
-    // Collapse non-recurring meetings to "series" mode so the backend skips
-    // the occurrence lookup (recurring-only) and patches the event directly.
-    const effectiveMode = isRecurring ? mode : "series";
+    const newStart = new Date(seriesTimeOnly ? originalStart : newDate);
+    newStart.setHours(newTime.getHours(), newTime.getMinutes(), 0, 0);
 
     mutation.mutate({
-      eventId: eventIdForApi,
-      mode: effectiveMode,
-      // The exact start instant identifies the occurrence; a calendar date
-      // can't (a 4pm-or-later Pacific meeting falls on the next UTC day).
-      originalStart: effectiveMode === "instance" ? originalStart.toISOString() : null,
+      meeting,
+      agenda,
+      uid: user?.uid,
+      mode,
+      originalStart,
       newDate: dateStr,
       newTime: timeStr,
-      timezone: "America/Los_Angeles",
+      newStart,
       durationMinutes,
-      orgId: meeting.org_id || null,
-      ...(patternMode ? { frequency, title: newTitle } : {}),
-      new_date_iso: newDateIso,  // passed through for Firestore write only
+      frequency,
+      title: newTitle,
     });
   };
 
