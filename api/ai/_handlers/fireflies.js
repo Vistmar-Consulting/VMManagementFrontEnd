@@ -79,7 +79,7 @@ function pickVariables({ required = {}, optional = {} }, input) {
   return { variables };
 }
 
-async function callFireflies(key, query, variables) {
+export async function callFireflies(key, query, variables) {
   const res = await fetch(FIREFLIES_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },

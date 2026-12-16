@@ -654,6 +654,15 @@
       "summary": "window.vmMeetings preview/apply: move one meeting from the signed-in page, sharing the Reschedule dialog's save steps.",
       "folder": "dev/sessions/v0_4_35_Andrew_RESCHEDULE_COMMAND/",
       "status": "active"
+    },
+    {
+      "session_id": "SES-20261215-Andrew-v0.4.36-brief-meetings-route",
+      "developer": "Andrew",
+      "date": "2026-12-15",
+      "commit_start": "90512b4",
+      "summary": "Read-only GET /api/ai/brief-meetings with its own key: Andy's meetings@ meetings and Fireflies recordings for a date range.",
+      "folder": "dev/sessions/v0_4_36_Andrew_BRIEF_MEETINGS_ROUTE/",
+      "status": "active"
     }
   ]
 }

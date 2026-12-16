@@ -277,6 +277,70 @@ export async function listEventsAcrossSubjects({ subjects, orgId, start, end }) 
   return dedupeEventsAcrossSubjects(perSubjectResults, subjects);
 }
 
+// Every event on meetings@ in a window, cancelled ones included, all pages.
+// Throws if any part cannot be read. For the brief-meetings route; the
+// Calendar page uses listEventsAcrossSubjects.
+//
+// Google may return a cancelled date of a series with only its id, series id
+// and original start, so the rest comes from the series. A cancelled event whose
+// guests cannot be found either way is only counted.
+export async function listAllEvents({ start, end }) {
+  const cal = await getCalendar();
+  const items = [];
+  let pageToken;
+  do {
+    const { data } = await cal.events.list({
+      calendarId: CALENDAR_ID,
+      timeMin: new Date(start).toISOString(),
+      timeMax: new Date(end).toISOString(),
+      singleEvents: true,
+      orderBy: "startTime",
+      showDeleted: true,
+      maxResults: 250,
+      pageToken,
+    });
+    items.push(...(data.items || []));
+    pageToken = data.nextPageToken;
+  } while (pageToken);
+
+  const seriesById = new Map();
+  const events = [];
+  let cancelledWithoutDetails = 0;
+  for (const e of items) {
+    let series = {};
+    if (e.status === "cancelled" && !(e.start && e.attendees)) {
+      if (!e.recurringEventId) { cancelledWithoutDetails++; continue; }
+      if (!seriesById.has(e.recurringEventId)) {
+        seriesById.set(e.recurringEventId, (await cal.events.get({ calendarId: CALENDAR_ID, eventId: e.recurringEventId })).data);
+      }
+      series = seriesById.get(e.recurringEventId);
+      if (!e.attendees && !series.attendees?.length) { cancelledWithoutDetails++; continue; }
+    }
+    const at = (x) => x?.dateTime || x?.date || null;
+    const startAt = at(e.start) || at(e.originalStartTime);
+    const length = Date.parse(at(series.end)) - Date.parse(at(series.start));
+    const endAt = at(e.end) || (startAt && length > 0 ? new Date(Date.parse(startAt) + length).toISOString() : null);
+    const full = { ...series, ...e };
+    const videoLink = full.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri;
+    events.push({
+      id: e.id,
+      title: full.summary || "(untitled)",
+      start: startAt,
+      end: endAt,
+      status: e.status,
+      organizer: full.organizer?.email || null,
+      attendees: (full.attendees || []).map((a) => ({
+        email: a.email,
+        name: a.displayName || a.email,
+        response: a.responseStatus || "needsAction",
+      })),
+      link: full.extendedProperties?.private?.teamsUrl || videoLink || full.hangoutLink
+        || (/^https?:\/\//.test(full.location || "") ? full.location : null),
+    });
+  }
+  return { events, cancelledWithoutDetails };
+}
+
 // Every occurrence of series `eventId` at `startIso`: live ones that start
 // there, plus cancelled ones that started there (Google only guarantees
 // originalStartTime on a cancelled occurrence, so those match on either).
