@@ -17,7 +17,7 @@ Andy's decision (relayed by Juniper): a local morning-brief script reads Andy's 
 
 ## State
 
-Built, tested with made-up data and committed on the branch. Not pushed or deployed: it waits for the key in Vercel. Never run against the real calendar or Fireflies.
+Live since 2026-12-15 (Pacific): `ffc9afa` pushed to `origin/dev` with Andy's approval. Without a key the live route answers 401; the app page and the Calendar route answer as before. The first call with the key, against the real calendar and Fireflies, is still open (Juniper).
 
 ## Open
 
