@@ -24,6 +24,7 @@ const { default: handler } = await import("../briefMeetings.js");
 
 const event = (id, over = {}) => ({
   id,
+  iCalUID: `${id}@google.com`,
   status: "confirmed",
   summary: `Meeting ${id}`,
   start: { dateTime: "2026-12-15T10:00:00-08:00" },
@@ -70,13 +71,19 @@ beforeEach(() => {
   vi.stubEnv("BRIEF_MEETINGS_KEY", KEY);
   vi.stubEnv("FIREFLIES_API_KEY", FF_KEY);
   vi.stubGlobal("fetch", fireflies);
-  events.list.mockReset().mockResolvedValue({ data: { items: [event("a")] } });
+  events.list.mockReset();
+  calendars([event("a")], []);
   events.get.mockReset();
   fireflies.mockReset().mockResolvedValue(transcripts([recording("r1")]));
   logged = [];
   vi.spyOn(console, "error").mockImplementation((...a) => logged.push(a.map(String).join(" ")));
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+// One stand-in answer per calendar: "primary" is meetings@'s own.
+const calendars = (meetingsAt, andys) => events.list.mockImplementation(async ({ calendarId }) => ({
+  data: { accessRole: "reader", items: calendarId === ANDY ? andys : meetingsAt },
+}));
 
 const readNothing = () => {
   expect(events.list).not.toHaveBeenCalled();
@@ -128,8 +135,8 @@ describe("request", () => {
 });
 
 describe("meetings", () => {
-  it("returns Andy's meetings from meetings@ only", async () => {
-    events.list.mockResolvedValue({ data: { items: [event("a"), event("b", { attendees: [{ email: "other@example.com" }] })] } });
+  it("returns Andy's meetings, reading both calendars as meetings@", async () => {
+    calendars([event("a"), event("b", { attendees: [{ email: "other@example.com" }] })], []);
     const res = await run();
     expect(res.statusCode).toBe(200);
     expect(res.headers["Cache-Control"]).toBe("no-store");
@@ -145,7 +152,10 @@ describe("meetings", () => {
         { email: "client@example.com", name: "client@example.com", response: "declined" },
       ],
       link: "https://teams.example.com/1",
+      calendar: "meetings@vistamarconsulting.com",
     }]);
+    expect(res.payload.calendarsRead).toEqual(["meetings@vistamarconsulting.com", ANDY]);
+    expect(events.list.mock.calls.map(([p]) => p.calendarId)).toEqual(["primary", ANDY]);
     expect(res.payload.meetingsWithoutAndy).toBe(1);
     expect(new Set(subjects)).toEqual(new Set(["meetings@vistamarconsulting.com"]));
     expect(events.list.mock.calls[0][0]).toMatchObject({
@@ -154,17 +164,15 @@ describe("meetings", () => {
   });
 
   it("reads every page, including after an empty one", async () => {
-    events.list
-      .mockResolvedValueOnce({ data: { items: [event("a")], nextPageToken: "p2" } })
-      .mockResolvedValueOnce({ data: { nextPageToken: "p3" } })
-      .mockResolvedValueOnce({ data: { items: [event("c")] } });
+    const pages = { undefined: { items: [event("a")], nextPageToken: "p2" }, p2: { nextPageToken: "p3" }, p3: { items: [event("c")] } };
+    events.list.mockImplementation(async ({ pageToken }) => ({ data: pages[pageToken] }));
     expect((await run()).payload.meetings.map((m) => m.id)).toEqual(["a", "c"]);
-    expect(events.list.mock.calls.map(([p]) => p.pageToken)).toEqual([undefined, "p2", "p3"]);
+    expect(events.list).toHaveBeenCalledTimes(6); // three pages on each calendar
   });
 
   it("fills in a cancelled date from its series, which Google may return without details", async () => {
     const bare = (id, day) => ({ id, status: "cancelled", recurringEventId: "ser", originalStartTime: { dateTime: `2026-12-${day}T10:00:00-08:00` } });
-    events.list.mockResolvedValue({ data: { items: [bare("x", 15), bare("y", 16)] } });
+    calendars([bare("x", 15), bare("y", 16)], []);
     events.get.mockResolvedValue({ data: event("ser", { start: { dateTime: "2026-10-01T10:00:00-07:00" }, end: { dateTime: "2026-10-01T10:45:00-07:00" } }) });
     const { meetings } = (await run()).payload;
     expect(meetings).toHaveLength(2);
@@ -176,27 +184,27 @@ describe("meetings", () => {
   });
 
   it("counts a cancelled date whose series has no guests either", async () => {
-    events.list.mockResolvedValue({ data: { items: [{ id: "x", status: "cancelled", recurringEventId: "ser" }] } });
+    calendars([{ id: "x", status: "cancelled", recurringEventId: "ser" }], []);
     events.get.mockResolvedValue({ data: { id: "ser", status: "cancelled" } });
     expect((await run()).payload).toMatchObject({ meetings: [], cancelledWithoutDetails: 1 });
   });
 
   it("includes a meeting Andy organizes without being listed as a guest", async () => {
-    events.list.mockResolvedValue({ data: { items: [event("a", { organizer: { email: ANDY }, attendees: [{ email: "meetings@vistamarconsulting.com" }] })] } });
+    calendars([event("a", { organizer: { email: ANDY }, attendees: [{ email: "meetings@vistamarconsulting.com" }] })], []);
     expect((await run()).payload.meetings).toHaveLength(1);
   });
 
   it("goes by start time, like the recordings, and keeps all-day events", async () => {
-    events.list.mockResolvedValue({ data: { items: [
+    calendars([
       event("under way", { start: { dateTime: "2026-12-14T23:30:00-08:00" } }),
       event("all day", { start: { date: "2026-12-15" }, end: { date: "2026-12-16" } }),
       event("at the start", { start: { dateTime: RANGE.start } }),
-    ] } });
+    ], []);
     expect((await run()).payload.meetings.map((m) => m.id)).toEqual(["all day", "at the start"]);
   });
 
   it("counts a cancelled meeting that has no details to show", async () => {
-    events.list.mockResolvedValue({ data: { items: [{ id: "gone", status: "cancelled" }] } });
+    calendars([{ id: "gone", status: "cancelled" }], []);
     expect((await run()).payload).toMatchObject({ meetings: [], cancelledWithoutDetails: 1 });
   });
 
@@ -211,6 +219,111 @@ describe("meetings", () => {
     arrange();
     const res = await run();
     expect(res.statusCode).toBe(502);
+    expect(res.payload).not.toHaveProperty("meetings");
+  });
+});
+
+describe("Andy's own calendar", () => {
+  const THREAD = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_AbC%40thread.v2/0?context=x";
+  const teams = (id, over = {}) => event(id, { extendedProperties: undefined, location: "Microsoft Teams Meeting", description: `Join: <a href="${THREAD}">here</a>`, ...over });
+
+  it("adds a meeting that is only there, even when Andy is invited under another address", async () => {
+    calendars([], [teams("unio", { organizer: { email: "host@example.com" }, attendees: [{ email: "alias@example.com", self: true }, { email: "host@example.com" }] })]);
+    const { meetings } = (await run()).payload;
+    expect(meetings).toHaveLength(1);
+    expect(meetings[0]).toMatchObject({ id: "unio", title: "Meeting unio", calendar: ANDY, link: THREAD });
+    expect(Object.keys(meetings[0]).sort()).toEqual(["attendees", "calendar", "end", "id", "link", "organizer", "start", "status", "title"]);
+  });
+
+  it("lists a meeting on both calendars once, from meetings@", async () => {
+    calendars([event("a")], [event("copy", { iCalUID: "a@google.com" })]);
+    expect((await run()).payload.meetings.map((m) => [m.id, m.calendar])).toEqual([["a", "meetings@vistamarconsulting.com"]]);
+  });
+
+  it("keeps the dates of one series apart", async () => {
+    const on = (day) => ({ iCalUID: "ser@google.com", start: { dateTime: `2026-12-${day}T10:00:00-08:00` }, originalStartTime: { dateTime: `2026-12-${day}T10:00:00-08:00` } });
+    calendars([event("d1", on(15))], [event("d1", on(15)), event("d2", on(16))]);
+    expect((await run()).payload.meetings.map((m) => m.id)).toEqual(["d1", "d2"]);
+  });
+
+  it("matches by Teams meeting when the ids differ, but only at the same start", async () => {
+    const later = { start: { dateTime: "2026-12-15T14:00:00-08:00" }, end: { dateTime: "2026-12-15T15:00:00-08:00" } };
+    const wrapped = `https://nam.safelinks.protection.outlook.com/?url=${encodeURIComponent(THREAD)}&data=1`;
+    calendars([event("a", { extendedProperties: { private: { teamsUrl: THREAD } } })], [teams("same", { description: wrapped }), teams("later", later)]);
+    expect((await run()).payload.meetings.map((m) => m.id)).toEqual(["a", "later"]);
+  });
+
+  it("treats a thread link and a short code in one invite as one meeting", async () => {
+    calendars([event("a", { extendedProperties: { private: { teamsUrl: THREAD } } })], [teams("b", { description: `https://teams.microsoft.com/meet/123?p=x ${THREAD}` })]);
+    expect((await run()).payload.meetings.map((x) => x.id)).toEqual(["a"]);
+  });
+
+  it("returns a working link from one wrapped by Outlook", async () => {
+    const wrapped = `https://nam.safelinks.protection.outlook.com/ap/t-1/?url=${encodeURIComponent(THREAD)}&amp;data=1&amp;reserved=0`;
+    calendars([], [teams("b", { description: `<a href="${wrapped}">Join</a>` })]);
+    expect((await run()).payload.meetings[0].link).toBe(THREAD);
+  });
+
+  it("stays live when only Andy's copy is cancelled and he was invited through a group", async () => {
+    calendars([event("a", { attendees: [{ email: "group@example.com" }] })], [event("a", { status: "cancelled" })]);
+    expect((await run()).payload.meetings).toMatchObject([{ status: "confirmed", calendar: "meetings@vistamarconsulting.com" }]);
+  });
+
+  it("does not match on a description that names several Teams meetings", async () => {
+    calendars([event("a", { extendedProperties: { private: { teamsUrl: THREAD } } })], [teams("b", { description: `${THREAD} https://teams.microsoft.com/l/meetup-join/19%3ameeting_Other%40thread.v2/0` })]);
+    expect((await run()).payload.meetings).toHaveLength(2);
+  });
+
+  it("prefers the live copy when the other is cancelled", async () => {
+    calendars([event("a", { status: "cancelled" })], [event("b", { iCalUID: "a@google.com" })]);
+    expect((await run()).payload.meetings).toMatchObject([{ id: "b", status: "confirmed", calendar: ANDY }]);
+  });
+
+  it("does not count a meeting as without Andy when it is on his calendar", async () => {
+    const others = { attendees: [{ email: "other@example.com" }] };
+    calendars([event("a", others)], [event("a", others)]);
+    expect((await run()).payload).toMatchObject({ meetingsWithoutAndy: 0, meetings: [{ calendar: "meetings@vistamarconsulting.com" }] });
+  });
+
+  it.each([
+    ["marked private", { visibility: "private" }],
+    ["marked confidential", { visibility: "confidential" }],
+    ["no guests", { attendees: undefined }],
+    ["only Andy", { attendees: [{ email: ANDY }] }],
+    ["only Andy and a room", { attendees: [{ email: ANDY }, { email: "room@example.com", resource: true }] }],
+  ])("gives only the times of a private event: %s", async (_name, over) => {
+    calendars([], [event("secret", { summary: "Secret title", location: "Secret place", ...over })]);
+    const { payload } = await run();
+    expect(payload.meetings).toEqual([{ start: "2026-12-15T10:00:00-08:00", end: "2026-12-15T10:30:00-08:00", private: true }]);
+    expect(JSON.stringify(payload)).not.toMatch(/Secret|secret/);
+  });
+
+  it("keeps a meeting Andy marked private private, even with a copy on meetings@", async () => {
+    calendars([event("a")], [event("a", { visibility: "private" })]);
+    expect((await run()).payload.meetings).toEqual([expect.objectContaining({ private: true })]);
+    expect(JSON.stringify((await run()).payload.meetings)).not.toContain("Meeting a");
+  });
+
+  it("only counts a cancelled private event", async () => {
+    calendars([], [event("x", { status: "cancelled", visibility: "private" })]);
+    expect((await run()).payload).toMatchObject({ meetings: [], cancelledWithoutDetails: 1 });
+  });
+
+  it("only counts a cancelled date whose series is gone", async () => {
+    calendars([], [{ id: "x", status: "cancelled", recurringEventId: "gone" }]);
+    events.get.mockRejectedValue(Object.assign(new Error("Not Found"), { code: 404 }));
+    expect((await run()).payload).toMatchObject({ meetings: [], cancelledWithoutDetails: 1 });
+    expect(events.get.mock.calls[0][0].calendarId).toBe(ANDY);
+  });
+
+  it.each([
+    ["cannot be read", async () => { throw new Error("no access"); }],
+    ["shows only free and busy", async () => ({ data: { accessRole: "freeBusyReader", items: [] } })],
+  ])("is an error that names the calendar when it %s", async (_name, andys) => {
+    events.list.mockImplementation(async (p) => (p.calendarId === ANDY ? andys() : { data: { items: [event("a")] } }));
+    const res = await run();
+    expect(res.statusCode).toBe(502);
+    expect(res.payload.error).toContain(ANDY);
     expect(res.payload).not.toHaveProperty("meetings");
   });
 });

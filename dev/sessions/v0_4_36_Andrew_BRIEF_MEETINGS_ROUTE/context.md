@@ -19,7 +19,10 @@ Andy's decision (relayed by Juniper): a local morning-brief script reads Andy's 
 
 Live since 2026-12-15 (Pacific): `ffc9afa` pushed to `origin/dev` with Andy's approval. Without a key the live route answers 401; the app page and the Calendar route answer as before. The first call with the key, against the real calendar and Fireflies, is still open (Juniper).
 
+The first call with the key has since worked (reported by Juniper, 2026-12-15).
+
+**Built, not released:** the route also reads Andy's own calendar, which is shared with meetings@ (no new access). A meeting on both is listed once, matched by iCalUID and date or by Teams meeting and start. Events there that are marked private or have no other guests give only their times; an organizer who is not listed as a guest does not count as one. Never run against the real second calendar.
+
 ## Open
 
-- Only meetings on the meetings@ calendar are returned. The comment in `list.js` about series organized by other team members dates from 2026-05-28 and is partly out of date: session notes v0.4.7 and v0.4.23 show two of the three now under meetings@. The third has no such record.
 - Which recordings the server's Fireflies access can see is not checked. `recordingsWithoutAndy` counts those that do not list Andy.

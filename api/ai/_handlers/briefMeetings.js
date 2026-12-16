@@ -1,7 +1,8 @@
 // GET /api/ai/brief-meetings?start=<ISO>&end=<ISO>
 //
-// Read-only. Andy's meetings on the meetings@ calendar and his Fireflies
-// recordings for a date range, for the morning-brief script. Served by
+// Read-only. Andy's meetings on the meetings@ calendar and on his own, and his
+// Fireflies recordings, for a date range, for the morning-brief script. Andy's
+// calendar is shared with meetings@, so both are read as meetings@. Served by
 // api/ai/dispatch.js so it uses no extra serverless function.
 //
 // Sign-in: `Authorization: Bearer <BRIEF_MEETINGS_KEY>`, a key for this one
@@ -10,9 +11,11 @@
 //
 // Response: {
 //   meetings: [{ id, title, start, end, status, organizer,
-//                attendees: [{ email, name, response }], link }],
-//   meetingsWithoutAndy,       // in the range, but Andy is neither guest nor organizer
-//   cancelledWithoutDetails,   // cancelled, and Google gave nothing to identify them by
+//                attendees: [{ email, name, response }], link, calendar }
+//              | { start, end, private: true }],
+//   calendarsRead,
+//   meetingsWithoutAndy,       // in the range, on meetings@ only, and Andy is neither guest nor organizer
+//   cancelledWithoutDetails,   // cancelled, and either private or not identified by Google
 //   recordings: [{ id, title, time, durationMinutes, attendees, link,
 //                  summaryStatus, overview, keyPoints, decisions, topics, actionItems }] | null,
 //                              // the last six are Fireflies' own AI summary, null when it has none;
@@ -20,6 +23,8 @@
 //   recordingsWithoutAndy,     // in the range, but not listing Andy
 //   recordingsError,           // only when recordings is null
 // }
+// A meeting on both calendars is listed once. An event on Andy's calendar that is
+// marked private, or has no other guests, gives only its times.
 // Both lists go by start time: a meeting under way when the range starts is not
 // in it, just as its recording is not.
 // A calendar that cannot be read in full is a 502, never a short list.
@@ -30,6 +35,7 @@ import { listAllEvents } from "../../meetings/_lib/google-calendar.js";
 import { callFireflies } from "./fireflies.js";
 
 const ANDY = "adeemer@vistamarconsulting.com";
+const MEETINGS = "meetings@vistamarconsulting.com";
 const MIN_KEY_LENGTH = 32;
 const MAX_RANGE_MS = 31 * 86400_000;
 const PAGE = 50; // Fireflies' maximum
@@ -67,6 +73,56 @@ function readRange({ start, end } = {}) {
   const [from, to] = [start, end].map((v) => (typeof v === "string" && ISO_WITH_ZONE.test(v) ? Date.parse(v) : NaN));
   if (!(to > from) || to - from > MAX_RANGE_MS) return null;
   return { start: new Date(from).toISOString(), end: new Date(to).toISOString() };
+}
+
+async function readCalendar(range, calendar) {
+  try {
+    const { events, cancelledWithoutDetails } = await listAllEvents({ ...range, ...(calendar === MEETINGS ? {} : { calendarId: calendar }) });
+    const isAllDay = (e) => e.start?.length === 10;
+    const inRange = events.filter((e) => isAllDay(e) || !(Date.parse(e.start) < Date.parse(range.start)));
+    return { events: inRange.map((e) => ({ ...e, calendar })), cancelledWithoutDetails };
+  } catch (err) {
+    console.error(`GET /api/ai/brief-meetings: ${calendar}:`, err?.message);
+    throw new Error(`The ${calendar} calendar could not be read in full`);
+  }
+}
+
+// Copies of one meeting, grouped: same calendar id and date, or same Teams
+// meeting and start. Every date of a series shares both ids, hence the times.
+function groupCopies(events) {
+  let groups = [];
+  for (const e of events) {
+    const keys = [
+      e.iCalUID && `uid|${e.iCalUID}|${Date.parse(e.originalStart)}`,
+      e.teamsMeeting && `teams|${e.teamsMeeting}|${Date.parse(e.start)}`,
+    ].filter(Boolean);
+    const same = groups.filter((g) => keys.some((k) => g.keys.has(k)));
+    const merged = { keys: new Set([...same.flatMap((g) => [...g.keys]), ...keys]), copies: [...same.flatMap((g) => g.copies), e] };
+    groups = [...groups.filter((g) => !same.includes(g)), merged];
+  }
+  return groups.map((g) => g.copies);
+}
+
+function mergeMeetings(events) {
+  const meetings = [];
+  let meetingsWithoutAndy = 0;
+  let cancelledPrivate = 0;
+  for (const copies of groupCopies(events)) {
+    // Google does not always list the organizer as a guest.
+    const his = copies.filter((e) => e.calendar === ANDY || isAndy(e.organizer) || e.attendees.some((a) => isAndy(a.email)));
+    if (!his.length) { meetingsWithoutAndy++; continue; }
+    // Any live copy means the meeting is on, even one that names Andy only through a group.
+    const live = copies.filter((e) => e.status !== "cancelled");
+    const candidates = live.length ? live : his;
+    const best = candidates.find((e) => e.calendar === MEETINGS) || candidates[0];
+    const isPrivate = copies.some((e) => e.calendar === ANDY && e.markedPrivate)
+      || (best.calendar === ANDY && !best.otherGuests.some((email) => !isAndy(email)));
+    if (isPrivate && best.status === "cancelled") { cancelledPrivate++; continue; }
+    const { id, title, start, end, status, organizer, attendees, link, calendar } = best;
+    meetings.push(isPrivate ? { start, end, private: true } : { id, title, start, end, status, organizer, attendees, link, calendar });
+  }
+  meetings.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  return { meetings, meetingsWithoutAndy, cancelledPrivate };
 }
 
 async function readRecordings({ start, end }) {
@@ -127,22 +183,20 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: "start and end must be date-times with a time zone, end after start, at most 31 days apart" });
   }
 
-  const [calendar, fireflies] = await Promise.allSettled([listAllEvents(range), readRecordings(range)]);
-  if (calendar.status === "rejected") {
-    console.error("GET /api/ai/brief-meetings: calendar:", calendar.reason?.message);
-    return res.status(502).json({ error: "The meetings@ calendar could not be read" });
-  }
+  const calendarsRead = [MEETINGS, ANDY];
+  const [calendars, fireflies] = await Promise.allSettled([
+    Promise.all(calendarsRead.map((c) => readCalendar(range, c))),
+    readRecordings(range),
+  ]);
+  if (calendars.status === "rejected") return res.status(502).json({ error: calendars.reason.message });
   if (fireflies.status === "rejected") console.error("GET /api/ai/brief-meetings: recordings:", fireflies.reason?.message);
 
-  const { events, cancelledWithoutDetails } = calendar.value;
-  const isAllDay = (e) => e.start?.length === 10;
-  const inRange = events.filter((e) => isAllDay(e) || !(Date.parse(e.start) < Date.parse(range.start)));
-  // Google does not always list the organizer as a guest.
-  const meetings = inRange.filter((e) => isAndy(e.organizer) || e.attendees.some((a) => isAndy(a.email)));
+  const { meetings, meetingsWithoutAndy, cancelledPrivate } = mergeMeetings(calendars.value.flatMap((c) => c.events));
   return res.status(200).json({
     meetings,
-    meetingsWithoutAndy: inRange.length - meetings.length,
-    cancelledWithoutDetails,
+    calendarsRead,
+    meetingsWithoutAndy,
+    cancelledWithoutDetails: calendars.value.reduce((n, c) => n + c.cancelledWithoutDetails, cancelledPrivate),
     ...(fireflies.status === "fulfilled"
       ? fireflies.value
       : { recordings: null, recordingsError: fireflies.reason.message }),

@@ -277,20 +277,58 @@ export async function listEventsAcrossSubjects({ subjects, orgId, start, end }) 
   return dedupeEventsAcrossSubjects(perSubjectResults, subjects);
 }
 
-// Every event on meetings@ in a window, cancelled ones included, all pages.
+// The address inside a link wrapped by Outlook's link protection.
+function unwrapLink(wrapped) {
+  try {
+    return new URL(wrapped).searchParams.get("url") || wrapped;
+  } catch {
+    return wrapped; // not a full address: leave the text as it is
+  }
+}
+
+// The one Teams meeting that `text` links to, as { key, url }, or null when it
+// names none or several. An invite can carry two links to the same meeting, a
+// thread link and a short /meet/ code, so the code counts only without a thread.
+function teamsMeetingIn(text) {
+  const plain = String(text || "").replace(/&amp;/g, "&")
+    .replace(/https:\/\/[^\s"'<>]*safelinks\.protection\.outlook\.com\/[^\s"'<>]*/gi, unwrapLink);
+  const threads = new Map();
+  const codes = new Map();
+  for (const [url, thread, code] of plain.matchAll(/https:\/\/teams\.(?:microsoft|live)\.com\/(?:l\/meetup-join\/([^/\s"'<>?]+)|meet\/(\d+))[^\s"'<>]*/gi)) {
+    // Thread ids are case-sensitive; only their escapes vary.
+    if (thread) threads.set(thread.replace(/%3A/gi, ":").replace(/%40/g, "@"), url);
+    else codes.set(code, url);
+  }
+  const found = threads.size ? threads : codes;
+  if (found.size !== 1) return null;
+  const [[key, url]] = found;
+  return { key, url };
+}
+
+// The Teams meeting an event is for: its own link fields first, because a
+// description can quote another meeting's link.
+function teamsMeetingOf(e) {
+  const own = [e.extendedProperties?.private?.teamsUrl, ...(e.conferenceData?.entryPoints || []).map((p) => p.uri), e.location];
+  return teamsMeetingIn(own.filter(Boolean).join(" ")) || teamsMeetingIn(e.description);
+}
+
+// Every event on one calendar in a window, cancelled ones included, all pages.
 // Throws if any part cannot be read. For the brief-meetings route; the
 // Calendar page uses listEventsAcrossSubjects.
+//
+// Always signed in as meetings@. `calendarId` is its own calendar by default,
+// or one that is shared with it.
 //
 // Google may return a cancelled date of a series with only its id, series id
 // and original start, so the rest comes from the series. A cancelled event whose
 // guests cannot be found either way is only counted.
-export async function listAllEvents({ start, end }) {
+export async function listAllEvents({ start, end, calendarId = CALENDAR_ID }) {
   const cal = await getCalendar();
   const items = [];
   let pageToken;
   do {
     const { data } = await cal.events.list({
-      calendarId: CALENDAR_ID,
+      calendarId,
       timeMin: new Date(start).toISOString(),
       timeMax: new Date(end).toISOString(),
       singleEvents: true,
@@ -299,21 +337,30 @@ export async function listAllEvents({ start, end }) {
       maxResults: 250,
       pageToken,
     });
+    if (data.accessRole === "freeBusyReader") throw new Error(`${calendarId} is shared without event details`);
     items.push(...(data.items || []));
     pageToken = data.nextPageToken;
   } while (pageToken);
 
   const seriesById = new Map();
+  const getSeries = async (eventId) => {
+    if (!seriesById.has(eventId)) {
+      try {
+        seriesById.set(eventId, (await cal.events.get({ calendarId, eventId })).data);
+      } catch (err) {
+        if (Number(err.code) !== 404 && Number(err.code) !== 410) throw err;
+        seriesById.set(eventId, {}); // the series no longer exists
+      }
+    }
+    return seriesById.get(eventId);
+  };
+
   const events = [];
   let cancelledWithoutDetails = 0;
   for (const e of items) {
     let series = {};
     if (e.status === "cancelled" && !(e.start && e.attendees)) {
-      if (!e.recurringEventId) { cancelledWithoutDetails++; continue; }
-      if (!seriesById.has(e.recurringEventId)) {
-        seriesById.set(e.recurringEventId, (await cal.events.get({ calendarId: CALENDAR_ID, eventId: e.recurringEventId })).data);
-      }
-      series = seriesById.get(e.recurringEventId);
+      if (e.recurringEventId) series = await getSeries(e.recurringEventId);
       if (!e.attendees && !series.attendees?.length) { cancelledWithoutDetails++; continue; }
     }
     const at = (x) => x?.dateTime || x?.date || null;
@@ -321,7 +368,9 @@ export async function listAllEvents({ start, end }) {
     const length = Date.parse(at(series.end)) - Date.parse(at(series.start));
     const endAt = at(e.end) || (startAt && length > 0 ? new Date(Date.parse(startAt) + length).toISOString() : null);
     const full = { ...series, ...e };
+    const attendees = full.attendees || [];
     const videoLink = full.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri;
+    const teams = teamsMeetingOf(full);
     events.push({
       id: e.id,
       title: full.summary || "(untitled)",
@@ -329,13 +378,20 @@ export async function listAllEvents({ start, end }) {
       end: endAt,
       status: e.status,
       organizer: full.organizer?.email || null,
-      attendees: (full.attendees || []).map((a) => ({
+      attendees: attendees.map((a) => ({
         email: a.email,
         name: a.displayName || a.email,
         response: a.responseStatus || "needsAction",
       })),
       link: full.extendedProperties?.private?.teamsUrl || videoLink || full.hangoutLink
-        || (/^https?:\/\//.test(full.location || "") ? full.location : null),
+        || (/^https?:\/\//.test(full.location || "") ? full.location : null) || teams?.url || null,
+      // For telling copies and private events apart; not for display.
+      iCalUID: full.iCalUID || null,
+      originalStart: at(e.originalStartTime) || startAt,
+      teamsMeeting: teams?.key || null,
+      markedPrivate: ["private", "confidential"].includes(full.visibility),
+      // Guests other than the calendar's owner and rooms.
+      otherGuests: attendees.filter((a) => !a.self && !a.resource).map((a) => a.email),
     });
   }
   return { events, cancelledWithoutDetails };
