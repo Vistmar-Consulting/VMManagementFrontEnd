@@ -85,7 +85,7 @@ const HOW_IT_WORKS = [
       ["Concise output", "A short, tight agenda — never a multi-page document."],
       ["Tables kept", "A table already in a topic body or Open Floor stays a table with the same columns — the AI updates cell text in place, adds a row only for a new item and removes one only for a dropped item. Sync Meeting, Refine and Generate never create a new table; Agenda Chat creates one only when you ask for it (or paste tab- or pipe-separated data)."],
       ["Colors kept", "Text color and highlight already in a topic body or Open Floor stay on the words they mark. The AI never adds a color of its own."],
-      ["Status moves", "Proposed moves on existing tasks only target Assigned, In Progress, Blocked, Review or Done. Work that is blocked or waiting on someone moves to Blocked."],
+      ["Status moves", "Proposed moves on existing tasks only target Assigned, In Progress, Blocked, Review or Done. Work that is blocked or waiting on someone moves to Blocked. A move to Done records the completion date; a task already Done keeps its first date."],
       ["Sync ledger", "Each Sync Meeting apply records which meetings it used, per org, so Board Sync never re-creates tasks from them."],
       ["Why a task exists", "Every new task, status move and note on an existing task is written as a Note on that task, labeled “Sync Meeting” or “Board Sync”: why it exists (what was said, the decision or problem behind it), which meeting and date it came from, and who discussed it. Names come from the action items and attendee list — when the record doesn't say who raised it, the owner is named; names are never invented. The task description stays a one-line statement of the work. Notes are authored by whoever clicked Apply."],
     ],

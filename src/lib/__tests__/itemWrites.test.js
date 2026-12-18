@@ -13,9 +13,19 @@ vi.mock("firebase/firestore", () => ({
     return { id: c, path: `${b}/${c}` };
   },
   serverTimestamp: () => "TS",
+  where: (field, op, value) => ({ field, op, value }),
+  query: (_coll, w) => w,
+  getDocs: async (w) => {
+    const docs = Object.entries(docsById)
+      .filter(([path, d]) => path.startsWith("items/")
+        && (w.op === "array-contains" ? (d[w.field] || []).includes(w.value) : d[w.field] === w.value))
+      .map(([path, d]) => ({ id: path.slice(6), ref: { path }, data: () => d }));
+    return { docs, size: docs.length };
+  },
   updateDoc: async (ref, data) => { writes.push(["update", ref.path, data]); },
   writeBatch: () => ({
     delete: (ref) => writes.push(["delete", ref.path]),
+    update: (ref, data) => writes.push(["batch:update", ref.path, data]),
     commit: async () => { writes.push(["commit"]); },
   }),
   runTransaction: async (_db, fn) => fn({
@@ -33,7 +43,8 @@ beforeEach(() => { writes.length = 0; docsById = {}; idSeq = 0; });
 const BLANK = {
   hasChildren: false, type: "task", title: "", description: "", statusId: 1,
   priorityId: null, categoryId: null, tagIds: [], dueDate: null, completedAt: null,
-  assigneeIds: [], createdBy: "u1", createdAt: "TS", updatedAt: "TS",
+  assigneeIds: [], requestedBy: null, followUpOwnerId: null, sourceLink: null,
+  createdBy: "u1", createdAt: "TS", updatedAt: "TS",
 };
 
 describe("itemWrites — today's board writes", () => {
@@ -64,9 +75,41 @@ describe("itemWrites — today's board writes", () => {
     expect(writes[1]).toEqual(["tx:update", "organizations/unio", { nextItemNumber: 2 }]);
   });
 
-  it("updateItem stamps updatedAt only", async () => {
+  it("updateItem stamps updatedAt on a non-status change", async () => {
+    await W.updateItem("i1", { title: "x" });
+    expect(writes).toEqual([["update", "items/i1", { title: "x", updatedAt: "TS" }]]);
+  });
+
+  it("updateItem stamps completedAt when status becomes Done", async () => {
+    await W.updateItem("i1", { statusId: 5 }, { prevStatusId: 2 });
+    expect(writes).toEqual([["update", "items/i1", { statusId: 5, completedAt: "TS", updatedAt: "TS" }]]);
+  });
+
+  it("updateItem stamps completedAt on Done when the previous status is unknown", async () => {
     await W.updateItem("i1", { statusId: 5 });
+    expect(writes[0][2].completedAt).toBe("TS");
+  });
+
+  it("updateItem keeps completedAt when Done is chosen again", async () => {
+    await W.updateItem("i1", { statusId: 5 }, { prevStatusId: 5 });
     expect(writes).toEqual([["update", "items/i1", { statusId: 5, updatedAt: "TS" }]]);
+  });
+
+  it("updateItem clears completedAt when status leaves Done or is any other status", async () => {
+    await W.updateItem("i1", { statusId: 2 }, { prevStatusId: 5 });
+    await W.updateItem("i2", { statusId: 7 });
+    expect(writes[0][2]).toEqual({ statusId: 2, completedAt: null, updatedAt: "TS" });
+    expect(writes[1][2]).toEqual({ statusId: 7, completedAt: null, updatedAt: "TS" });
+  });
+
+  it("updateItem leaves an explicit completedAt alone", async () => {
+    await W.updateItem("i1", { statusId: 5, completedAt: null });
+    expect(writes[0][2]).toEqual({ statusId: 5, completedAt: null, updatedAt: "TS" });
+  });
+
+  it("blankItem starts the requester, follow-up owner and source link empty", () => {
+    const b = W.blankItem({ organizationId: "o", parentId: null, itemNumber: 1, uid: "u1", order: "a0" });
+    expect(b).toMatchObject({ requestedBy: null, followUpOwnerId: null, sourceLink: null });
   });
 
   it("deleteItemCascade deletes subitems then the item in one batch", async () => {
@@ -264,5 +307,19 @@ describe("applyChangeSet — tags and categories", () => {
   it("refuses tag deletes and unknown tag fields (deletes run after the set)", async () => {
     await expect(W.applyChangeSet([{ kind: "deleteTag", id: "t-old" }], { uid: "u1", allItems })).rejects.toThrow(/runs after the change set/);
     await expect(W.applyChangeSet([{ kind: "createTag", tempId: "x", fields: { name: "a", layer: 3 } }], { uid: "u1", allItems })).rejects.toThrow("Unsupported field layer");
+  });
+});
+
+describe("claimEmailAssignments", () => {
+  it("moves an email to the uid in assignees, requester and follow-up owner, one write per item", async () => {
+    docsById["items/a"] = { assigneeIds: ["x@client.com", "u2"], requestedBy: "x@client.com", followUpOwnerId: null };
+    docsById["items/b"] = { assigneeIds: [], requestedBy: null, followUpOwnerId: "x@client.com" };
+    docsById["items/c"] = { assigneeIds: ["u2"], requestedBy: "u2", followUpOwnerId: null };
+    const n = await W.claimEmailAssignments("u9", "X@Client.com");
+    expect(n).toBe(2);
+    expect(writes.filter((w) => w[0] === "batch:update")).toEqual([
+      ["batch:update", "items/a", { assigneeIds: ["u9", "u2"], requestedBy: "u9", updatedAt: "TS" }],
+      ["batch:update", "items/b", { followUpOwnerId: "u9", updatedAt: "TS" }],
+    ]);
   });
 });

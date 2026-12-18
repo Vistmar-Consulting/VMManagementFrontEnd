@@ -26,7 +26,6 @@ import {
   doc,
   runTransaction,
   serverTimestamp,
-  updateDoc,
 } from "firebase/firestore";
 import { generateKeyBetween } from "fractional-indexing";
 
@@ -36,7 +35,7 @@ import { useAuth } from "../contexts/AuthContext.jsx";
 import { boardItemPath } from "../lib/boardFocus.js";
 import TaskBoardRow from "./TaskBoardRow.jsx";
 import { filterMiniBoard } from "../lib/miniBoardFilter.js";
-import { deleteItemCascade } from "../lib/itemWrites.js";
+import { deleteItemCascade, updateItem } from "../lib/itemWrites.js";
 import { EMPTY_PEOPLE } from "../lib/people.js";
 
 const ACTIVE_STATUSES = new Set([1, 2, 4, 6, 8]);
@@ -216,7 +215,8 @@ export default function MiniProjectBoard({
 
   const handleUpdate = async (itemId, patch) => {
     if (assigneeFilterIds || scorecardKey) keepInView(itemId);
-    await updateDoc(doc(db, "items", itemId), { ...patch, updatedAt: serverTimestamp() });
+    const prev = (items || []).find((it) => it.id === itemId);
+    await updateItem(itemId, patch, { prevStatusId: prev?.statusId });
   };
 
   // Cascading delete, as on the Task Board: a task's subtasks go with it

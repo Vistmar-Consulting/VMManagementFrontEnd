@@ -23,6 +23,9 @@ export const IN_MEETING_TAG_FIELDS = Object.freeze({
 export const SYNC_NOTE_SOURCES = Object.freeze({
   "sync-meeting": "Sync Meeting",
   "board-sync": "Board Sync",
+  // Notes written by an outside agent through its own service-account key
+  // (Juniper's management module); the Note's `via` names the account.
+  agent: "AI agent",
 });
 
 // Attendee names for a Fireflies list row, sent with each transcript so the

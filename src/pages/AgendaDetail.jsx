@@ -2150,8 +2150,10 @@ export default function AgendaDetail() {
       <TaskBoardModal
         open={Boolean(notesModalItem)}
         onClose={() => setNotesModalItem(null)}
-        item={notesModalItem}
+        // The live doc, so the Details fields show edits as they save.
+        item={notesModalItem && ((allItems || []).find((it) => it.id === notesModalItem.id) || notesModalItem)}
         users={users}
+        people={people}
       />
       <TaskBoardFilesModal
         open={Boolean(filesModalItem)}

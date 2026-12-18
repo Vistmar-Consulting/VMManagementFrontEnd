@@ -9,6 +9,7 @@
 import { collection, doc, getDocs, query, runTransaction, serverTimestamp, updateDoc, where, writeBatch } from "firebase/firestore";
 import { generateKeyBetween } from "fractional-indexing";
 import { db } from "../firebase.js";
+import { STATUS } from "../constants/itemStatuses.js";
 
 function orderAfterLast(siblings) {
   const last = siblings.map((i) => i.order).filter(Boolean).sort().pop() || null;
@@ -39,6 +40,10 @@ export function blankItem({ organizationId, parentId, itemNumber, uid, order, fi
     dueDate: null,
     completedAt: null,
     assigneeIds: [],
+    // Person ids as in assigneeIds (uid, or lowercased email before sign-in).
+    requestedBy: null,
+    followUpOwnerId: null,
+    sourceLink: null,
     ...fields,
     organizationId,
     parentId,
@@ -78,26 +83,51 @@ export async function createSubitem({ ref, parent, uid, order }) {
   });
 }
 
-// Items assigned to someone by email before they signed in (lib/people.js)
-// move to their uid. Runs at every sign-in, so a failed run retries next time.
+// Items that name someone by email before they signed in (lib/people.js) —
+// as assignee, requester or follow-up owner — move to their uid. Runs at
+// every sign-in, so a failed run retries next time.
 export async function claimEmailAssignments(uid, email) {
   const key = String(email || "").trim().toLowerCase();
   if (!key) return 0;
-  const snap = await getDocs(query(collection(db, "items"), where("assigneeIds", "array-contains", key)));
+  const items = collection(db, "items");
+  const [assigned, requested, followUp] = await Promise.all([
+    getDocs(query(items, where("assigneeIds", "array-contains", key))),
+    getDocs(query(items, where("requestedBy", "==", key))),
+    getDocs(query(items, where("followUpOwnerId", "==", key))),
+  ]);
+  const patches = new Map();
+  const patchFor = (d) => {
+    if (!patches.has(d.id)) patches.set(d.id, { ref: d.ref, patch: {} });
+    return patches.get(d.id).patch;
+  };
+  assigned.docs.forEach((d) => {
+    patchFor(d).assigneeIds = [...new Set(d.data().assigneeIds.map((id) => (id === key ? uid : id)))];
+  });
+  requested.docs.forEach((d) => { patchFor(d).requestedBy = uid; });
+  followUp.docs.forEach((d) => { patchFor(d).followUpOwnerId = uid; });
+  const list = [...patches.values()];
   // Batches of 450 (Firestore allows 500 writes per batch).
-  for (let i = 0; i < snap.docs.length; i += 450) {
+  for (let i = 0; i < list.length; i += 450) {
     const batch = writeBatch(db);
-    snap.docs.slice(i, i + 450).forEach((d) => {
-      const ids = d.data().assigneeIds.map((id) => (id === key ? uid : id));
-      batch.update(d.ref, { assigneeIds: [...new Set(ids)], updatedAt: serverTimestamp() });
-    });
+    list.slice(i, i + 450).forEach(({ ref, patch }) => batch.update(ref, { ...patch, updatedAt: serverTimestamp() }));
     await batch.commit();
   }
-  return snap.size;
+  return list.length;
 }
 
-export function updateItem(itemId, patch) {
-  return updateDoc(doc(db, "items", itemId), { ...patch, updatedAt: serverTimestamp() });
+// completedAt follows status: stamped when an item becomes Done, kept when
+// Done is chosen again, cleared for any other status. A caller that sets
+// completedAt itself (Board Chat) is left alone.
+export function withCompletedAt(patch, prevStatusId) {
+  if (patch.statusId === undefined || patch.completedAt !== undefined) return patch;
+  if (patch.statusId !== STATUS.DONE) return { ...patch, completedAt: null };
+  if (prevStatusId === STATUS.DONE) return patch;
+  return { ...patch, completedAt: serverTimestamp() };
+}
+
+// prevStatusId: the item's status before this change, when the caller has it.
+export function updateItem(itemId, patch, { prevStatusId } = {}) {
+  return updateDoc(doc(db, "items", itemId), { ...withCompletedAt(patch, prevStatusId), updatedAt: serverTimestamp() });
 }
 
 // Parent + all children commit together so a Firestore hiccup can't leave

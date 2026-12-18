@@ -4,8 +4,9 @@
 // Comment doc shape: items/{itemId}/comments/{commentId}
 //   { itemId, authorId, body, parentCommentId, createdAt, updatedAt?, source? }
 // parentCommentId reserved for future reply nesting; always null in V1.
-// source is set on Notes a sync wrote ("sync-meeting" | "board-sync"; authored
-// by whoever applied it) and shows as a label (lib/syncNotes.js).
+// source is set on Notes a sync or an outside agent wrote ("sync-meeting" |
+// "board-sync" | "agent") and shows as a label (lib/syncNotes.js).
+// Above the Notes: the item's Requested by, Follow-up owner and Source link.
 //
 // Firestore rules already gate create on (authorId == auth.uid) and
 // update/delete on (resource.data.authorId == auth.uid), so the UI gate
@@ -40,6 +41,7 @@ import {
   updateDoc,
 } from "firebase/firestore";
 
+import ItemDetailsFields from "./ItemDetailsFields.jsx";
 import MemberAvatar from "./MemberAvatar.jsx";
 import { useAuth } from "../contexts/AuthContext.jsx";
 import { db } from "../firebase.js";
@@ -49,7 +51,7 @@ import { SYNC_NOTE_SOURCES } from "../lib/syncNotes.js";
 
 const COMMENTS_ORDER = Object.freeze([orderBy("createdAt", "asc")]);
 
-export default function TaskBoardModal({ open, onClose, item, users = [] }) {
+export default function TaskBoardModal({ open, onClose, item, users = [], people }) {
   const { user } = useAuth();
 
   // Path is null when the modal is closed so useCollection tears the
@@ -124,6 +126,7 @@ export default function TaskBoardModal({ open, onClose, item, users = [] }) {
         </DialogTitle>
 
         <DialogContent dividers sx={{ p: 0 }}>
+          {item && <ItemDetailsFields item={item} people={people} />}
           <Box ref={scrollRef} sx={{ maxHeight: 400, overflowY: "auto", p: 3 }}>
             {loading && comments.length === 0 ? (
               <Typography variant="body2" color="text.secondary">Loading…</Typography>

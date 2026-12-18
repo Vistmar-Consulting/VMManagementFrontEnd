@@ -417,9 +417,11 @@ export async function applyBoardSync(runs, selections, uid = null) {
         if (!sid) { dropped.push({ org: p.slug, title: m.title, reason: `unknown status ${m.toStatus}` }); return; }
         const why = problem(m.itemId, p.slug);
         if (why) { dropped.push({ org: p.slug, title: m.title, reason: why }); return; }
+        // A task already Done keeps its first completedAt.
+        const keepCompleted = sid === STATUS_MAP.Done && targets.get(m.itemId).data().statusId === STATUS_MAP.Done;
         tx.update(doc(db, "items", m.itemId), {
           statusId: sid,
-          completedAt: sid === STATUS_MAP.Done ? serverTimestamp() : null,
+          ...(keepCompleted ? {} : { completedAt: sid === STATUS_MAP.Done ? serverTimestamp() : null }),
           updatedAt: serverTimestamp(),
           updatedByUid: uid,
         });

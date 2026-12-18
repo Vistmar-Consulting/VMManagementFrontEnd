@@ -480,7 +480,8 @@ export default function TaskBoard() {
   };
 
   // Firestore writes
-  const handleUpdate = (itemId, patch) => updateItem(itemId, patch);
+  const handleUpdate = (itemId, patch) =>
+    updateItem(itemId, patch, { prevStatusId: (allItems || []).find((it) => it.id === itemId)?.statusId });
 
   // Delete confirmation dialog state. Set via handleRequestDelete from the
   // row's action menu; cleared on Cancel or after Confirm completes.
@@ -1171,8 +1172,10 @@ export default function TaskBoard() {
       <TaskBoardModal
         open={Boolean(notesModalItem)}
         onClose={() => setNotesModalItem(null)}
-        item={notesModalItem}
+        // The live doc, so the Details fields show edits as they save.
+        item={notesModalItem && ((allItems || []).find((it) => it.id === notesModalItem.id) || notesModalItem)}
         users={users}
+        people={people}
       />
 
       {/* ───────── Files Modal ───────── */}

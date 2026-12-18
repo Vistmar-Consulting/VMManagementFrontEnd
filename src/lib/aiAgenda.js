@@ -601,6 +601,11 @@ export async function applyUnified(agendaId, orgSlug, proposal, accepted, uid = 
     // Every created task gets the shared in-meeting tag; create it if missing.
     const inMeetingTagRef = doc(db, "tags", inMeetingId);
     const inMeetingTagMissing = acceptedCreates.length > 0 && !(await tx.get(inMeetingTagRef)).exists();
+    // Move targets' current status: a task already Done keeps its first completedAt.
+    const movedWasDone = new Set();
+    for (const id of new Set(acceptedMoves.map((m) => m.itemId).filter(Boolean))) {
+      if ((await tx.get(doc(db, "items", id))).data()?.statusId === STATUS_MAP.Done) movedWasDone.add(id);
+    }
 
     // ---- WRITES PHASE ----
     // Fresh-per-attempt accumulators (retries must not double-append).
@@ -767,9 +772,10 @@ export async function applyUnified(agendaId, orgSlug, proposal, accepted, uid = 
     acceptedMoves.forEach((m) => {
       const sid = STATUS_MAP[m.toStatus];
       if (!sid || !m.itemId) return;
+      const keepCompleted = sid === STATUS_MAP.Done && movedWasDone.has(m.itemId);
       tx.update(doc(db, "items", m.itemId), {
         statusId: sid,
-        completedAt: sid === STATUS_MAP.Done ? serverTimestamp() : null,
+        ...(keepCompleted ? {} : { completedAt: sid === STATUS_MAP.Done ? serverTimestamp() : null }),
         updatedAt: serverTimestamp(),
         updatedByUid: uid,
       });
